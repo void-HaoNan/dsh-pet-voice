@@ -88,6 +88,21 @@ def test_local_availability():
     assert GptSovitsLocalTts(ref_audio="x.wav").availability() == "ok"
 
 
+def test_local_warmup_drains_and_swallows_errors(monkeypatch):
+    header = wav_header()
+    calls = []
+
+    def fake_open(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("cold fail")
+        return FakeResp(header=header, chunks=[b"\x00\x01" * 100])
+
+    monkeypatch.setattr(tts_mod.urllib.request, "urlopen", fake_open)
+    GptSovitsLocalTts(ref_audio="x.wav").warmup(texts=("a", "b"))
+    assert len(calls) == 2  # 首次失败静默，第二次正常排空
+
+
 def test_cloud_no_key():
     prov = DoubaoCloudTts("")
     assert prov.availability() == "no_key"

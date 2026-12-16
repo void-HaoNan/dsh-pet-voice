@@ -78,6 +78,19 @@ class GptSovitsLocalTts:
             return "no_ref_audio"
         return "ok"
 
+    def warmup(self, texts=("你好。", "我觉得今天特别适合摸鱼，不过别学我，我本来就是条鱼嘛。")):
+        """预热：预捕获 CUDA graph 桶，消除首调用冷_outlier（实测 2557ms→稳态 ~600ms）。
+
+        失败静默——预热不影响主链路。 streaming_mode=1（分段返回）对 v2 权重最优，
+        mode2/3 块级因果流式反而更慢（2026-12-17 矩阵实测）。
+        """
+        for text in texts:
+            try:
+                for _ in self.open_stream(text):
+                    pass
+            except Exception:
+                pass
+
     def open_stream(self, text: str, plan: dict | None = None) -> TtsStream:
         plan = plan or {}
         payload = {

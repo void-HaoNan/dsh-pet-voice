@@ -124,6 +124,18 @@ def test_comma_clause_emits_early(qapp):
     assert svc._buffer == "不过别学我"
 
 
+def test_first_fragment_short_threshold(qapp):
+    svc, chat, _, _ = make_service()
+    svc._on_final("开始")
+    rid = chat.sent[0][0]
+    chat.delta.emit(rid, "我觉得今天")  # 5 字无标点，首块阈值 6 → 不发射
+    pump(qapp)
+    assert drain_sentences(svc) == []
+    chat.delta.emit(rid, "适合摸鱼，")  # 攒到 ≥6 字 → 发射首块
+    pump(qapp)
+    assert drain_sentences(svc) == [(svc.generation, "我觉得今天适合摸鱼，")]
+
+
 def test_stale_rid_delta_ignored(qapp):
     svc, chat, _, _ = make_service()
     svc._on_final("开始")

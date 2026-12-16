@@ -79,6 +79,7 @@ class VoiceChatService:
         self._llm_rid: str | None = None
         self._buffer = ""
         self._pending = ""
+        self._frag_count = 0
         self._latest_partial = ""
         self._spec_text: str | None = None
         self._play_thread: threading.Thread | None = None
@@ -118,6 +119,9 @@ class VoiceChatService:
             self._player.open(32000)  # 预开设备，首音频不必等设备打开（率不符播放时重开）
         except Exception:
             pass
+        warm = getattr(self._tts, "warmup", None)
+        if callable(warm):
+            threading.Thread(target=warm, name="voice-warmup", daemon=True).start()
         self._play_stop.clear()
         self._play_thread = threading.Thread(target=self._play_loop,
                                              name="voice-play", daemon=True)
@@ -221,6 +225,7 @@ class VoiceChatService:
         self._generation += 1
         self._buffer = ""
         self._pending = ""
+        self._frag_count = 0
         self._state = "thinking"
         messages = [
             {"role": "system", "content": self._system_prompt},
@@ -252,9 +257,12 @@ class VoiceChatService:
         fragments, self._buffer = _split_clauses(self._buffer)
         for fragment in fragments:
             self._pending += fragment
-            if len(self._pending) >= _MIN_FRAGMENT_CHARS or self._pending.endswith(("。", "！", "？")):
+            # 首块更短（≥6字）抢首音频，后续块 ≥12 字保韵律
+            threshold = 6 if self._frag_count == 0 else _MIN_FRAGMENT_CHARS
+            if len(self._pending) >= threshold or self._pending.endswith(("。", "！", "？")):
                 self._enqueue_sentence(self._pending)
                 self._pending = ""
+                self._frag_count += 1
 
     def _on_finished(self, rid: str, text: str):
         if rid != self._llm_rid:

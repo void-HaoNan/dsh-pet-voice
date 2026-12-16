@@ -232,6 +232,12 @@ key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显
 响应 JSONL 事件 ready/audio(base64)/final/error。**实测首包 476–559ms**（本地 1.7s 的 1/3），总 ~730ms。
 2.0 的 unidirectional SSE 对 3.0 音色返回 data=null（协议不通用）。云 provider 已切 3.0。
 
+**本地极致优化（用户 2026-12-17「把本地的延迟优化到极致」）**：v5 包自带 CUDA Graphs+flash-attn（默认开）。
+流式档位矩阵实测（v2 鸣潮权重）：**mode1(分段返回)首块 595ms 最优；mode2/3(块级因果流式)反而更慢**
+（mode3/min16 首块 1500ms、min8 1116ms——非因果 v2 模型做 overlap 重算得不偿失）。故本地保持 streaming_mode=1+cut5。
+方差（595/1208/2557ms）来自按桶首次 CUDA graph 捕获。优化批：启动预热（预捕获 graph 消冷_outlier）+ 首块更短（≥6字）。
+本地 TTS 首块 ~500–670ms 已近 v2 权重合成地板；剩余 TTFA 大头在 LLM 首子句（远程首 token ~0.5–0.8s）。
+
 **阶段 3 凭据状态**：
 - **LLM ✅**：用户 2026-12-17 补新 DeepSeek key，实测 /v1/models 通过（models: deepseek-flash / deepseek-v4-pro），
   已存 keyring `voice_chat/llm_key`（persisted=True）；端点 https://api.deepseek.com/v1，**选 deepseek-flash**（首 token 快）。
