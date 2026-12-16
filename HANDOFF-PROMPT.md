@@ -212,4 +212,7 @@
 
 **接管顺序**：本文件（§八纪律 + 本节状态）→ `ARCHITECTURE-DIRECTION.md`（方向/行为定稿）→ `IMPLEMENTATION-BLUEPRINT.md`（文件级）→ `WORK-PACKAGES.md`（工单）。
 
-**下一步**：阶段 2（麦+端点+豆包云 ASR，headless 验低延迟转写）先出方案等确认。本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
+**当前：阶段 2 进行中**（分支 `feat/voice-phase2-mic-asr`，2026-12-17 用户确认方案并提供豆包 key）：
+麦+能量端点+豆包云 ASR headless 低延迟转写。key 已进 keyring（`tts_secrets` ref `voice_chat/doubao_key`，persisted=True，明文不落盘）；
+WS 客户端复用 aiohttp（edge-tts 已带；requirements 显式声明 + 构建 collect-all；C13 复查 slim 三表无需改）；
+协议照用户 douyin-live 实测参照重写（含 flags=0 带序号错误帧的长度校验布局）。本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
