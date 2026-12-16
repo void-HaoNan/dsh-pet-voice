@@ -17,9 +17,9 @@
 你的显卡：**NVIDIA RTX 5060 Laptop（8GB 显存，50 系 Blackwell / sm_120）**。
 
 - **必须用 `nvidia50` 专用整合包**：50 系是新架构，普通整合包的 CUDA/torch 可能不支持，会退 CPU 或报错。
-- **推荐版本：v5（当前最新）**，50 系专版：
+- **推荐版本：v5（2026-12-16 核实为 HF 官方最新）**，50 系专版：
 
-  **`GPT-SoVITS-v5-20261005nvidia50x0.7z`（约 10.6 GB）**
+  **`GPT-SoVITS-v5-20261005nvidia50x0.7z`（10,644,626,883 字节 ≈ 10.6 GB）**
 
 - 显存：v5 推理约需 4–6GB+，你的 8GB **够推理**（训练另需更多，本项目只用推理）。
 - 磁盘：下载包 10.6GB，解压后更大，预留 **≥25GB** 空闲。
@@ -32,13 +32,19 @@
 
 - **官方 HuggingFace（国外/代理）**：
   `https://huggingface.co/lj1995/GPT-SoVITS-windows-package/resolve/main/GPT-SoVITS-v5-20261005nvidia50x0.7z?download=true`
+- **国内镜像 hf-mirror（本机实际下载源，2026-12-16）**：
+  `https://hf-mirror.com/lj1995/GPT-SoVITS-windows-package/resolve/main/GPT-SoVITS-v5-20261005nvidia50x0.7z`
 - **国内网盘镜像（语雀文档，含百度/阿里等）**：
   `https://www.yuque.com/baicaigongchang1145haoyuangong/ib3g1e/dkxgpiy9zb96hob4#KTvnO`
 - 仓库主页（源码/说明）：`https://github.com/RVC-Boss/GPT-SoVITS`
 
 ## 四、安装与启动（Windows 整合包，免配环境）
 
-1. 下载上面的 `.7z`，用 7-Zip 解压到一个**英文路径**目录（如 `D:\GPT-SoVITS-v5`）。
+1. 下载上面的 `.7z`，用 7-Zip 解压到一个**英文路径**目录。**本机目标目录（2026-12-16 用户拍板）：`D:\GPT-SoVITS-v5`**。
+   本机迁移方案（同日拍板）：旧 v4 便携包从 `D:\大肥鱼直播控制台\third_party\gpt-sovits` 移到 `D:\GPT-SoVITS-v4`；
+   鸣潮 V2 音色（v2 训练权重 + 参考音频）迁入新包，合成验证通过后删旧包（用户已授权，删除前再确认一次）。
+   **中台接线用户决定不动**：其 `path.tts_dir` 仍指旧 third_party 路径，移动/删除后中台 TTS 需用户自行在「设置 → 依赖路径」重指；桌宠不受影响。
+   空间账（2026-12-16 实测）：D 盘余 18.7GB、C 盘余 39.2GB → 压缩包下载到 C 盘，解压到 D 盘；删旧包后 D 盘余 ~28.6GB。
 2. 双击根目录 **`go-webui.bat`** 启动 WebUI，浏览器打开提示的地址，确认能正常合成（验证安装成功）。
 3. **启动 API 服务**（桌宠要连的就是它）：在整合包目录用其内置 Python 跑
    `python api_v2.py`（流式推理，低延迟；端口默认 `9880`，以实际输出为准）。

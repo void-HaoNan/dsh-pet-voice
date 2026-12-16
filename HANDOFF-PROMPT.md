@@ -198,6 +198,9 @@
   全量 `pytest -q`（offscreen）运行中，6% 处出现 2 个失败待归因；桌宠启动与用户目视验收待做。
 - **文档已同步**：弹幕本期必做 + 麦绝对优先已回写本文件与蓝图 §13；蓝图 §8 建立 C1–C13 冲突清单；阶段表统一为 9 阶段；
   文档先行纪律写入 §八与 AGENTS.md；5 份交接文档已登记 docs/INDEX.md。
+- **GPT-SoVITS 迁移升级（2026-12-16 用户拍板，进行中）**：官方最新 v5-20261005nvidia50x0（10.64GB）下载到 C 盘、解压到 `D:\GPT-SoVITS-v5`；
+  旧 v4 便携包移到 `D:\GPT-SoVITS-v4`，鸣潮 V2 音色迁入新包、合成验证通过后删旧包（用户已授权，删除前再确认）；**中台不动**
+  （其 path.tts_dir 仍指旧 third_party 路径，移动/删除后中台 TTS 需用户自行重指）。详见 GPT-SOVITS-安装指引.md §四。
 - **尚未修改桌宠产品代码**（仅仓库基线与文档）。
 
 **接管顺序**：本文件（§八纪律 + 本节状态）→ `ARCHITECTURE-DIRECTION.md`（方向/行为定稿）→ `IMPLEMENTATION-BLUEPRINT.md`（文件级）→ `WORK-PACKAGES.md`（工单）。
