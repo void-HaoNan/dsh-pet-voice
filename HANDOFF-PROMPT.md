@@ -194,8 +194,16 @@
 
 - **仓库已建**：线上 `void-HaoNan/dsh-pet-voice`（公开）；本地 `main` = v4.4.0 快照根提交 `8198a20`（标签 `v4.4.0`）+ 交接文档提交 `f4fada7`；
   `origin` = 新仓库，`upstream` = MerZlin。`.gitignore` 已补 `.venv/`。
-- **阶段 1 进行中**：`.venv`（Python 3.12.10）+ 61 包已装（清华镜像，**无 torch**，关键导入全过）；`ruff check pet/ tests/` **全绿**；
-  全量 `pytest -q`（offscreen）运行中，6% 处出现 2 个失败待归因；桌宠启动与用户目视验收待做。
+- **阶段 1**：`.venv`（Python 3.12.10）+ 61 包（清华镜像，**无 torch**，关键导入全过）；ruff **全绿**；
+  全量 pytest（offscreen）完成：**5 failed / 9056 passed / 18 skipped（30:39）**，5 个失败全部归因（见下）；
+  桌宠已启动（PID 36600，配置目录 `%APPDATA%\dsh-pet-standalone` 的 runtime marker/实例锁核实），**待用户目视验收**。
+- **基线失败归因（2026-12-17，产品代码零改动）**：
+  ①② `test_balance` 2 例 = **依赖漂移**：lunar-python 1.5.0 内嵌 2027 节假日数据（探针：2027-01-01 元旦节），测试假设「2027 起无数据」失效；
+  ③④ `test_memory_recall` 2 例 = **基线固有时钟 bug**：`pet/chat/memory.py load()` 用 `datetime.now().astimezone()` 而非注入的 `self._clock()`，
+  测试 NOW=2026-10-21 距今超 14 天归档阈值，解除归档后被真实时钟重新标记（单独复跑确定性失败，非偶发）；
+  ⑤ `test_runtime_dependencies` = **依赖漂移**：PySide6 6.12.1 的 `packages_distributions()['PySide6']` 只含 Addons/Essentials/Pdf/WebEngine 四子包、
+  不含元包自身，守卫映射失败。
+  修复方案（待确认）：钉 lunar-python==1.4.8 + load() 时钟一行修复（红→绿证据已在手）+ 探测并钉住过守卫的 PySide6 版本（或修守卫映射，归 WP6/C13）。
 - **文档已同步**：弹幕本期必做 + 麦绝对优先已回写本文件与蓝图 §13；蓝图 §8 建立 C1–C13 冲突清单；阶段表统一为 9 阶段；
   文档先行纪律写入 §八与 AGENTS.md；5 份交接文档已登记 docs/INDEX.md。
 - **GPT-SoVITS 迁移升级（2026-12-16 用户拍板，进行中）**：官方最新 v5-20261005nvidia50x0（10.64GB）下载到 C 盘、解压到 `D:\GPT-SoVITS-v5`；
