@@ -190,29 +190,26 @@
 
 ## 十一、当前进度与接管指引（唯一状态入口，每次改动后回写）
 
-**2026-12-16 状态**：
+**2026-12-17 状态**：
 
-- **仓库已建**：线上 `void-HaoNan/dsh-pet-voice`（公开）；本地 `main` = v4.4.0 快照根提交 `8198a20`（标签 `v4.4.0`）+ 交接文档提交 `f4fada7`；
+- **仓库已建**：线上 `void-HaoNan/dsh-pet-voice`（公开）；本地 `main` = v4.4.0 快照根提交 `8198a20`（标签 `v4.4.0`）+ 交接文档 + 基线修复，当前 `c96c402`；
   `origin` = 新仓库，`upstream` = MerZlin。`.gitignore` 已补 `.venv/`。
-- **阶段 1**：`.venv`（Python 3.12.10）+ 61 包（清华镜像，**无 torch**，关键导入全过）；ruff **全绿**；
-  全量 pytest（offscreen）完成：**5 failed / 9056 passed / 18 skipped（30:39）**，5 个失败全部归因（见下）；
-  桌宠已启动（PID 36600，配置目录 `%APPDATA%\dsh-pet-standalone` 的 runtime marker/实例锁核实），**待用户目视验收**。
-- **基线失败归因（2026-12-17，产品代码零改动）**：
-  ①② `test_balance` 2 例 = **依赖漂移**：lunar-python 1.5.0 内嵌 2027 节假日数据（探针：2027-01-01 元旦节），测试假设「2027 起无数据」失效；
-  ③④ `test_memory_recall` 2 例 = **基线固有时钟 bug**：`pet/chat/memory.py load()` 用 `datetime.now().astimezone()` 而非注入的 `self._clock()`，
-  测试 NOW=2026-10-21 距今超 14 天归档阈值，解除归档后被真实时钟重新标记（单独复跑确定性失败，非偶发）；
-  ⑤ `test_runtime_dependencies` = **依赖漂移**：PySide6 6.12.1 的 `packages_distributions()['PySide6']` 只含 Addons/Essentials/Pdf/WebEngine 四子包、
-  不含元包自身，守卫映射失败。
-  修复方案（2026-12-17 用户确认「没问题」，执行中）：钉 lunar-python==1.4.8 + load() 时钟一行修复（红→绿证据已在手）
-  + 探测并钉住过守卫的 PySide6 版本（或修守卫映射，归 WP6/C13）。桌宠目视验收已通过（用户 2026-12-17 确认）。
+- **阶段 1 完成（门禁全绿）**：`.venv`（Python 3.12.10）+ 61 包（清华镜像，**无 torch**，关键导入全过）；ruff 全绿；
+  修复后全量 pytest **9061 passed / 18 skipped / 0 failed（27:33）**；桌宠目视验收通过（用户 2026-12-17 确认「没问题」）。
+- **基线修复已合并**（`fix/baseline-repair` → main，证据见 `docs/PR-REPORT-BASELINE-REPAIR-2026-12-17.md`）：
+  ① lunar-python==1.4.8（1.5.0 内嵌 2027 节假日数据，test_balance 2 例前提漂移）；
+  ② PySide6 全平台 <6.12.1（6.12.1 元包重打包不再持有顶层模块，守卫映射失配；6.12.0 实测绿）；
+  ③ `ChatMemory.load()` 时钟同源（墙钟 → 注入时钟，时间炸弹型缺陷，test_memory_recall 2 例）+ tick 测试时钟契约同步。
+  基线 5 失败（5F/9056P/18S，30:39）全部归因并修复；族 ×4 满载复跑含 1 例 5ms 预算负载抖动已归因记录。
 - **文档已同步**：弹幕本期必做 + 麦绝对优先已回写本文件与蓝图 §13；蓝图 §8 建立 C1–C13 冲突清单；阶段表统一为 9 阶段；
-  文档先行纪律写入 §八与 AGENTS.md；5 份交接文档已登记 docs/INDEX.md。
-- **GPT-SoVITS 迁移升级（2026-12-16 用户拍板，进行中）**：官方最新 v5-20261005nvidia50x0 已下载到 C 盘并核对字节数一致
-  （10,644,626,883）；解压后 15.97GiB，待全量测试完成后解压到 `D:\GPT-SoVITS-v5`（D 盘现余 127GiB）；
-  旧 v4 便携包已移到 `D:\GPT-SoVITS-v4`，鸣潮 V2 音色迁入新包、合成验证通过后删旧包（用户已授权，删除前再确认）；**中台不动**
-  （其 path.tts_dir 仍指旧 third_party 路径，已失效，中台 TTS 需用户自行重指；官方包 Python 在 runtime\ 非 env\）。详见 GPT-SOVITS-安装指引.md §四。
-- **尚未修改桌宠产品代码**（仅仓库基线与文档）。
+  文档先行纪律写入 §八与 AGENTS.md；5 份交接文档 + PR 报告已登记 docs/INDEX.md。
+- **GPT-SoVITS 迁移升级（2026-12-16 用户拍板，待听感验收）**：官方 v5-20261005nvidia50x0 下载并核对字节数（10,644,626,883），
+  已解压到 `D:\GPT-SoVITS-v5`（15.97GiB / 65,612 文件，与清单一致）；鸣潮 V2 音色 + 默认参数已迁入，custom 段改 v2+CUDA+半精度
+  （原配置备份 `tts_infer.yaml.orig`）；api_v2 运行于 9880（PID 31592），合成实测：冷 73.3s（首次预热）/ 热 1.76s / 2.10s（整句非流式），
+  wav 在 `.scratch/stage1/tts-verify.wav` **待用户亲耳验收**；旧包 `D:\GPT-SoVITS-v4` 验收通过后删（用户已授权，删前再确认）；
+  **中台不动**（其 path.tts_dir 已失效需用户自行重指；官方包 Python 在 runtime\ 非 env\）。详见 GPT-SOVITS-安装指引.md §四。
+- **桌宠产品代码改动**：仅基线修复批（memory.py 一行 + 测试时钟契约 + requirements 钉版），语音功能代码零改动。
 
 **接管顺序**：本文件（§八纪律 + 本节状态）→ `ARCHITECTURE-DIRECTION.md`（方向/行为定稿）→ `IMPLEMENTATION-BLUEPRINT.md`（文件级）→ `WORK-PACKAGES.md`（工单）。
 
-**下一步**：全量 pytest 完成 → 失败归因（分清基线固有/环境）→ 启动桌宠交用户目视验收 → 阶段 2 先出方案等确认。
+**下一步**：用户听感验收鸣潮合成 → 再确认删旧包 `D:\GPT-SoVITS-v4` → 阶段 2（麦+端点+豆包云 ASR）先出方案等确认。
