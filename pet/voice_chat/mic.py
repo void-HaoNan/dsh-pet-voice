@@ -24,7 +24,9 @@ PREROLL_MS = 400
 _BUFFER_COUNT = 4
 
 _CALLBACK_FUNCTION = 0x30000
-_WIM_DATA = 0x3C2
+# 缓冲完成消息：本机 Win11 实测回调收到 0x3C0（MM_WIM_DATA 旧值），部分 SDK 文档写 0x3C2
+# （WIM_DATA）——两者都认，真正的判据是 WHDR_DONE + dwBytesRecorded（2026-12-17 探针定位）。
+_WIM_DATA_VALUES = (0x3C0, 0x3C2)
 _WHDR_DONE = 0x00000001
 _WAVE_MAPPER = -1
 
@@ -166,7 +168,7 @@ class MicSource:
             self._started = True
 
     def _on_wave_in(self, hwo, msg, instance, param1, param2):
-        if msg != _WIM_DATA or not self._started:
+        if msg not in _WIM_DATA_VALUES or not self._started:
             return
         hdr = ctypes.cast(param1, ctypes.POINTER(WAVEHDR)).contents
         size = int(hdr.dwBytesRecorded)
