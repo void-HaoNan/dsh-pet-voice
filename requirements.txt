@@ -1,8 +1,10 @@
 # Linux 官方 wheel 6.12.0 在 Python 3.11 下每次 void 方法调用少还一个 Py_None 引用，
 # 跑久了 none_dealloc → SIGABRT（上游 PR #245 定位；tests/test_qt_timer_refcount.py 守门）。
 # Windows 同版实测引用差为 0，不受影响，所以只在 Linux 封顶。
+# 6.12.1 起重打包：元包不再持有 PySide6 顶层模块（packages_distributions 只剩四子包），
+# tests/test_runtime_dependencies.py 的声明守卫失配（2026-12-17 实测 6.12.1 红 / 6.12.0 绿），故全平台封顶 <6.12.1。
 PySide6>=6.5,<6.12; sys_platform == "linux"
-PySide6>=6.5; sys_platform != "linux"
+PySide6>=6.5,<6.12.1; sys_platform != "linux"
 imageio-ffmpeg>=0.6
 Pillow>=10.3
 keyring>=25
@@ -23,7 +25,9 @@ tzdata>=2024.1
 # lunar 项目），而本项目是 MIT，引入即造成 copyleft 传染。lunar-python
 # (6tail) 为 MIT，纯 Python，无数据文件、无传递依赖，PyInstaller 静态
 # 分析可完整收集（无需 --collect-all）。其农历与节气日已实测校验。
-lunar-python>=1.4.8
+# 钉住 1.4.8：1.5.0 起内嵌 2027 节假日安排，tests/test_balance.py 的「2027 起无内嵌数据、
+# 表外降级」前提失效（2026-12-17 基线实测 2 例红）。升级前须先同步该测试的数据边界假设。
+lunar-python==1.4.8
 
 # 语音报时（pet/voice_chime_service.py）的在线 TTS：edge-tts 走微软免费在线
 # 语音服务合成 mp3 后缓存播放。缺失时服务降级为仅气泡提示（不崩溃），但

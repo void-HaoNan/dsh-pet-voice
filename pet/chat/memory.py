@@ -631,7 +631,8 @@ class ChatMemory:
         （``note_recalled`` 去抖窗口内的 ``last_hit_at``）在副本上先行生效。
         """
         entries = self._read_entries_strict()
-        moment = datetime.now().astimezone()
+        # 与写链（add/set_archived）同源用注入时钟：墙钟会把注入时钟下刚恢复的超期 topic 重新标记归档。
+        moment = self._clock()
         cached = _cached_hits(self.path)
         loaded: list[dict[str, Any]] = []
         for entry in entries or []:

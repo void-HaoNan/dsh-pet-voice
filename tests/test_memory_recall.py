@@ -125,7 +125,8 @@ def test_load_grouped_is_four_groups_and_newest_first(tmp_path):
             NOW + timedelta(minutes=4),
         ]
     )
-    mem = ChatMemory(tmp_path / "memory.json", clock=lambda: next(ticks))
+    # load() 与写链同源消费注入时钟（2026-12-17 时钟修复），迭代器耗尽后返回末位 tick。
+    mem = ChatMemory(tmp_path / "memory.json", clock=lambda: next(ticks, NOW + timedelta(minutes=4)))
     mem.add("旧事实", layer="fact")
     mem.add("新事实", layer="fact")
     mem.add("偏好", layer="user")
