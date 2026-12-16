@@ -208,11 +208,15 @@
   合成实测冷 73.3s（首次预热）/ 热 1.76s / 2.10s（整句非流式），**用户听感验收通过**；服务启动脚本 `start_api.bat`；
   **旧包 `D:\GPT-SoVITS-v4` 与 C 盘安装包已删（用户逐项确认，删除核实）**；
   **中台不动**（其 path.tts_dir 已失效需用户自行重指；官方包 Python 在 runtime\ 非 env\）。详见 GPT-SOVITS-安装指引.md §四。
-- **桌宠产品代码改动**：仅基线修复批（memory.py 一行 + 测试时钟契约 + requirements 钉版），语音功能代码零改动。
+- **桌宠产品代码改动**：基线修复批（memory.py 一行 + 测试时钟契约 + requirements 钉版）+ 阶段 2 新增包 `pet/voice_chat/`
+  （mic/endpoint/asr，既有代码零改动）；详见各 PR 报告。
 
 **接管顺序**：本文件（§八纪律 + 本节状态）→ `ARCHITECTURE-DIRECTION.md`（方向/行为定稿）→ `IMPLEMENTATION-BLUEPRINT.md`（文件级）→ `WORK-PACKAGES.md`（工单）。
 
-**当前：阶段 2 进行中**（分支 `feat/voice-phase2-mic-asr`，2026-12-17 用户确认方案并提供豆包 key）：
-麦+能量端点+豆包云 ASR headless 低延迟转写。key 已进 keyring（`tts_secrets` ref `voice_chat/doubao_key`，persisted=True，明文不落盘）；
-WS 客户端复用 aiohttp（edge-tts 已带；requirements 显式声明 + 构建 collect-all；C13 复查 slim 三表无需改）；
-协议照用户 douyin-live 实测参照重写（含 flags=0 带序号错误帧的长度校验布局）。本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
+**当前：阶段 2 技术门禁全绿，质量门待用户确认**（分支 `feat/voice-phase2-mic-asr`，证据见 `docs/PR-REPORT-VOICE-PHASE2-MIC-ASR-2026-12-17.md`）：
+`pet/voice_chat/` 三模块（mic/endpoint/asr）测试先行 29 例红→绿；headless 真机验收 3 句终句 0 错误，
+**端点后等待 78/91ms**、建连 220–270ms、60 帧/6s；全量 **9092P/0F/18S（29:01）**、ruff 全绿。
+修复 waveIn 回调消息常量（本机实测 0x3C0，原 0x3C2 静默丢帧）+ WAVEFORMATEX _pack_=1。
+key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显式声明 + collect-all（slim 三表无需改）。
+**待用户确认转写文本与实际说话一致后合并 main**。本机默认麦 = NVIDIA Broadcast 虚拟麦（不交付音频），物理麦 = 设备 1 Newmine，
+设置页设备选择属阶段 6。本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
