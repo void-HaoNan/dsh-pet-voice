@@ -150,6 +150,7 @@
 
 ## PR 报告存档
 
+- [阶段3：出声链路+极致延迟优化（2026-12-17）](PR-REPORT-VOICE-PHASE3-OUTBOUND-2026-12-17.md)：tts/player/service 三模块（既有代码零改动）；ChatService C1 抢跑+generation 令牌+子句级喂入+waveOut；本地 GPT-SoVITS（cut5 首块 1208→669ms）与豆包云 3.0 双 provider（3.0 独立端点 voice.cn-beijing.volces.com，首包 476–559ms）；全链路 TTFA 2586→1208ms（−53%）；含 provider 直读 api_key 不解析 ref 的 401 坑、2.0 SSE 对 3.0 音色返回空音频、剩余瓶颈 LLM 首子句。改 pet/voice_chat/ 出声链、接 TTS provider、压 TTFA 前必读。
 - [阶段2：麦+能量端点+豆包云流式ASR（2026-12-17）](PR-REPORT-VOICE-PHASE2-MIC-ASR-2026-12-17.md)：M1 headless 链路（pet/voice_chat/ 新增包，既有代码零改动）；端点后等待 78/91ms、建连 220–270ms、60帧/6s；含 waveIn 回调消息 0x3C0 实测坑与 WAVEFORMATEX _pack_=1 ABI、flags=0 带序号错误帧长度校验、计费门控关闭超时；全量 9092P/0F。改 pet/voice_chat/ 采集/端点/ASR、排查「麦克风无帧」、接豆包协议前必读。
 - [基线修复：依赖漂移钉版 + 记忆读链时钟同源（2026-12-17）](PR-REPORT-BASELINE-REPAIR-2026-12-17.md)：v4.4.0 干净基线 5 个全量失败的根因修复——lunar-python 1.5.0 内嵌 2027 节假日（钉 ==1.4.8）、`ChatMemory.load()` 墙钟 vs 注入时钟（改 `self._clock()`，时间炸弹型缺陷）、PySide6 6.12.1 元包重打包守卫失配（封顶 <6.12.1）；含探针原始输出、红→绿证据、族 ×4 满载复跑与 1 例负载抖动归因。升级 lunar-python/PySide6 之前必读（各有前置条件）；改 chat memory 读链或依赖守卫时必读。
 - [跨屏过缝通行与落点吸附（2026-10-22）](PR-REPORT-CROSS-SCREEN-CORRIDOR-2026-10-22.md)：跨屏移动语义从 band 收窄改为「通行域=并集（含空洞）、静止域=各屏、四处收口吸附」，含侧墙低速截止、两轮 k3 盲审记录与先红后绿证据；改跨屏拖拽/抛掷物理、写 `_clamp_rects` 多矩形域、动 `snap_to_nearest_screen` 或排查「宠物停在看不见的地方」时必读。**先例**：① 语义改动要逐个收口点查吸附（落地/原地放下/落岛/弹弓取消，漏一个就是把宠钉死在空洞）；② `__init__` 里 set_pos 先于字段初始化，钳制条件必须 getattr 兜底；③ 覆盖判定用并集（QRegion）而非中心点，否则半身悬空漏判。
