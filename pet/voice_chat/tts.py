@@ -60,7 +60,8 @@ class GptSovitsLocalTts:
     def __init__(self, *, url: str = "http://127.0.0.1:9880",
                  ref_audio: str = "", prompt_text: str = "",
                  text_lang: str = "zh", prompt_lang: str = "zh",
-                 speed_factor: float = 1.0, timeout: float = 120.0):
+                 speed_factor: float = 1.0, timeout: float = 120.0,
+                 split_method: str = "cut5", fragment_interval: float = 0.15):
         self._url = url.rstrip("/")
         self._ref_audio = ref_audio
         self._prompt_text = prompt_text
@@ -68,6 +69,9 @@ class GptSovitsLocalTts:
         self._prompt_lang = prompt_lang
         self._speed = speed_factor
         self._timeout = timeout
+        # cut5=标点级切分：首块延迟实测 1208→669ms（2026-12-17 矩阵，长句）
+        self._split_method = split_method
+        self._fragment_interval = fragment_interval
 
     def availability(self) -> str:
         if not self._ref_audio:
@@ -85,11 +89,11 @@ class GptSovitsLocalTts:
             "media_type": "wav",
             "streaming_mode": True,
             "speed_factor": plan.get("speed_factor", self._speed),
-            "text_split_method": "cut3",
+            "text_split_method": plan.get("split_method", self._split_method),
             "batch_size": 1,
             "parallel_infer": True,
             "split_bucket": True,
-            "fragment_interval": 0.3,
+            "fragment_interval": plan.get("fragment_interval", self._fragment_interval),
         }
         req = urllib.request.Request(
             self._url + "/tts",
@@ -121,17 +125,24 @@ class GptSovitsLocalTts:
 
 
 class DoubaoCloudTts:
-    """豆包云 TTS 2.0 SSE 流式（resource seed-tts-2.0，PCM 直供）。"""
+    """豆包云 TTS 3.0 HTTP 流式（JSONL，PCM 直供）。
 
-    name = "豆包语音 2.0（云）"
-    ENDPOINT = "https://openspeech.bytedance.com/api/v3/tts/unidirectional/sse"
-    RESOURCE = "seed-tts-2.0"
+    3.0 是独立接口（2026-12-17 实测+官方文档）：主机 voice.cn-beijing.volces.com，
+    voice_id 在 URL 路径，仅需 X-Api-Key（无 Resource-Id），扁平请求体，
+    响应 JSONL 事件 ready/audio(base64)/final/error。首包实测 476–559ms。
+    2.0 的 unidirectional SSE 对 3.0 音色返回 data=null，不通用。
+    """
 
-    def __init__(self, api_key: str, *, speaker: str = "zh_female_vv_uranus_bigtts",
-                 sample_rate: int = 24000, timeout: float = 60.0):
+    name = "豆包语音 3.0（云）"
+    HOST = "https://voice.cn-beijing.volces.com"
+
+    def __init__(self, api_key: str, *,
+                 voice_id: str = "multi_female_sajiaoxuemei_v3_uranus_bigtts",
+                 sample_rate: int = 24000, speed: float = 1.0, timeout: float = 60.0):
         self._api_key = str(api_key or "").strip()
-        self._speaker = speaker
+        self._voice_id = voice_id
         self._rate = sample_rate
+        self._speed = speed
         self._timeout = timeout
 
     def availability(self) -> str:
@@ -142,22 +153,22 @@ class DoubaoCloudTts:
             raise TtsUnavailable("no_key: 豆包 API Key 未配置")
         plan = plan or {}
         rate = int(plan.get("sample_rate", self._rate))
+        voice_id = plan.get("voice_id", self._voice_id)
         body = {
-            "user": {"uid": "dsh-pet-voice"},
-            "req_params": {
-                "text": text,
-                "speaker": plan.get("speaker", self._speaker),
-                "audio_params": {"format": "pcm", "sample_rate": rate},
-            },
+            "text": text,
+            "model_id": "doubao-seed-tts-3.0",
+            "language_code": plan.get("language_code", "auto"),
+            "output_format": {"format": "pcm", "sample_rate": rate},
+            "voice_settings": {"speed": plan.get("speed", self._speed),
+                               "fidelity_boost": True},
         }
         req = urllib.request.Request(
-            self.ENDPOINT,
+            f"{self.HOST}/api/v3/text-to-speech/{voice_id}/streaming",
             data=json.dumps(body).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
                 "X-Api-Key": self._api_key,
-                "X-Api-Resource-Id": self.RESOURCE,
-                "X-Api-Request-Id": str(uuid.uuid4()),
+                "X-Request-Id": str(uuid.uuid4()),
             },
         )
         try:
@@ -169,20 +180,18 @@ class DoubaoCloudTts:
             try:
                 for raw in resp:
                     line = raw.decode("utf-8", "replace").strip()
-                    if not line.startswith("data:"):
+                    if not line:
                         continue
                     try:
-                        evt = json.loads(line[5:])
+                        evt = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    code = evt.get("code")
-                    if code not in (0, 20000000, None):
-                        raise TtsUnavailable(
-                            f"豆包 TTS code={code}: {str(evt.get('message'))[:160]}")
-                    data = evt.get("data")
-                    if data:
-                        yield base64.b64decode(data)
-                    if evt.get("event") == "TaskFinished":
+                    kind = evt.get("event")
+                    if kind == "error":
+                        raise TtsUnavailable(f"豆包 TTS 错误：{str(evt.get('error'))[:160]}")
+                    if kind == "audio" and evt.get("audio"):
+                        yield base64.b64decode(evt["audio"])
+                    if kind == "final":
                         break
             finally:
                 resp.close()

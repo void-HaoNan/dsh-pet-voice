@@ -114,6 +114,16 @@ def test_delta_splits_sentences_and_finished_flushes(qapp):
     assert drain_sentences(svc) == [(svc.generation, "再见")]
 
 
+def test_comma_clause_emits_early(qapp):
+    svc, chat, _, _ = make_service()
+    svc._on_final("开始")
+    rid = chat.sent[0][0]
+    chat.delta.emit(rid, "我觉得今天特别适合摸鱼，不过别学我")
+    pump(qapp)
+    assert drain_sentences(svc) == [(svc.generation, "我觉得今天特别适合摸鱼，")]
+    assert svc._buffer == "不过别学我"
+
+
 def test_stale_rid_delta_ignored(qapp):
     svc, chat, _, _ = make_service()
     svc._on_final("开始")

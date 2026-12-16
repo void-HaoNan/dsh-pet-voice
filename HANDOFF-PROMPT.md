@@ -222,10 +222,20 @@ key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显
 本机默认麦 = NVIDIA Broadcast 虚拟麦（不交付音频），物理麦 = 设备 1 Newmine，设置页设备选择属阶段 6。
 本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
 
-**下一步：阶段 3 方案已呈，凭据缺口实测后待用户补**（ChatService 抢跑 + 分句流式豆包云 TTS + waveOut 播放）：
-- **LLM**：用户说之前给过 DeepSeek API——实测找到三把存量 key **全部 401 失效**：keyring `provider/openai-main`
-  （sk-dac…16f8，DeepSeek 官方格式）、AstrBot `cmd_config.json` deepseek provider（sk-cji…sfi5，api.deepseek.com/v1）、
-  SiliconFlow（sk-bmh…voem，api.siliconflow.cn）。**需用户给当前有效 key**。
+**当前：阶段 3 全链路已通 + 极致延迟优化进行中**（分支 `feat/voice-phase3-outbound`；用户 2026-12-17 指令「先做极致的延迟优化」）：
+首轮全链路 TTFA 1523–2586ms（3 轮鸣潮音色出声、人格一致）。瓶颈实测：本地 GPT-SoVITS 首块≈1.7s 占总时长 85%
+（api_v2 整句缓冲非真增量）。切分粒度矩阵：长句 cut3 首块 1208ms / **cut5 标点级 669ms（−45%）** / cut4 半句 844ms /
+短句 542ms / 首子句喂法 658ms。优化批：TTS cut5 + 子句级喂入（≥12字或句末发射）+ 预开 waveOut + 首句短提示；
+云豆包 TTS 3.0 已接通（用户开通 3.0 + 给音色 ID `multi_female_sajiaoxuemei_v3_uranus_bigtts`）：
+**3.0 是全新接口**——主机 `voice.cn-beijing.volces.com`、`POST /api/v3/text-to-speech/{voice_id}/streaming`、
+仅需 X-Api-Key（无 Resource-Id）、扁平请求体（model_id=doubao-seed-tts-3.0 / output_format / voice_settings）、
+响应 JSONL 事件 ready/audio(base64)/final/error。**实测首包 476–559ms**（本地 1.7s 的 1/3），总 ~730ms。
+2.0 的 unidirectional SSE 对 3.0 音色返回 data=null（协议不通用）。云 provider 已切 3.0。
+
+**阶段 3 凭据状态**：
+- **LLM ✅**：用户 2026-12-17 补新 DeepSeek key，实测 /v1/models 通过（models: deepseek-flash / deepseek-v4-pro），
+  已存 keyring `voice_chat/llm_key`（persisted=True）；端点 https://api.deepseek.com/v1，**选 deepseek-flash**（首 token 快）。
+  此前三把存量 key 全 401 失效（keyring openai-main / AstrBot cmd_config / SiliconFlow）。
 - **TTS**：用户确认 key 通用（TTS+STT，STT 流式+文件）。资源号×音色 6 组合矩阵实测**全部 45000030 not granted**
   （seed-tts-2.0 / volc.seedtts.default / volc.service.tts.default × uranus/moon 音色）——key 通用但**资源按账号单独开通**，
   该账号服务端未开通任何语音合成资源。**需用户在火山控制台开通语音合成（或告知控制台里已开通的确切资源名）**；

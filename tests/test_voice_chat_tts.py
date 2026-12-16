@@ -95,12 +95,13 @@ def test_cloud_no_key():
         prov.open_stream("测试")
 
 
-def test_cloud_sse_yields_pcm(monkeypatch):
+def test_cloud_jsonl_yields_pcm(monkeypatch):
     pcm = b"\x10\x20" * 800
     lines = [
-        b"data: " + json.dumps({"code": 0, "data": base64.b64encode(pcm[:800]).decode()}).encode(),
-        b"data: " + json.dumps({"code": 0, "data": base64.b64encode(pcm[800:]).decode()}).encode(),
-        b"data: " + json.dumps({"code": 20000000, "event": "TaskFinished"}).encode(),
+        json.dumps({"event": "ready", "session_id": "s"}).encode(),
+        json.dumps({"event": "audio", "audio": base64.b64encode(pcm[:800]).decode()}).encode(),
+        json.dumps({"event": "audio", "audio": base64.b64encode(pcm[800:]).decode()}).encode(),
+        json.dumps({"event": "final", "is_final": True}).encode(),
     ]
     resp = FakeResp(lines=lines)
     monkeypatch.setattr(tts_mod.urllib.request, "urlopen", lambda *a, **k: resp)
@@ -110,8 +111,8 @@ def test_cloud_sse_yields_pcm(monkeypatch):
     assert resp.closed
 
 
-def test_cloud_error_code_raises(monkeypatch):
-    lines = [b"data: " + json.dumps({"code": 45000030, "message": "requested resource not granted"}).encode()]
+def test_cloud_error_event_raises(monkeypatch):
+    lines = [json.dumps({"event": "error", "error": {"code": "45000030", "message": "not granted"}}).encode()]
     resp = FakeResp(lines=lines)
     monkeypatch.setattr(tts_mod.urllib.request, "urlopen", lambda *a, **k: resp)
     with pytest.raises(TtsUnavailable, match="45000030"):

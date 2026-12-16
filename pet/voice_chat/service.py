@@ -14,9 +14,10 @@ ChatService 的 QueuedConnection 信号（核心逻辑 Qt-free，可单测）。
 from __future__ import annotations
 
 import queue
+import re
 import threading
 
-from pet.chat_reply_voice import clean_for_speech, split_sentences
+from pet.chat_reply_voice import clean_for_speech
 
 from .asr import DoubaoCloudAsr
 from .endpoint import (
@@ -31,7 +32,27 @@ from .mic import MicSource
 DEFAULT_SYSTEM_PROMPT = (
     "你是大肥鱼，一只蓝色胖鱼桌宠，住在用户桌面上。说话简短、口语化、友好，"
     "每次回复控制在两三句以内，适合语音朗读。用中文回复。"
+    "第一句尽量短（10字以内），先开口再展开。"
 )
+
+#: 子句级喂入 TTS（蓝图 M4：子句级而非整句，首块延迟实测 cut5 1208→669ms）
+_CLAUSE_SPLIT = re.compile(r"([，。！？；、])")
+#: 攒够这个字数或遇句末标点就发射一个 TTS 片段（避免过碎的小调用）
+_MIN_FRAGMENT_CHARS = 12
+
+
+def _split_clauses(buffer: str) -> tuple[list[str], str]:
+    """按标点拆子句，返回 (完整子句含标点, 未闭合剩余)。"""
+    parts = _CLAUSE_SPLIT.split(buffer)
+    fragments = []
+    i = 0
+    while i + 1 < len(parts):
+        text, delim = parts[i], parts[i + 1]
+        if text:
+            fragments.append(text + delim)
+        i += 2
+    remainder = parts[-1] if len(parts) % 2 == 1 else ""
+    return fragments, remainder
 
 
 class VoiceChatService:
@@ -57,6 +78,7 @@ class VoiceChatService:
         self._sentences: queue.Queue = queue.Queue()
         self._llm_rid: str | None = None
         self._buffer = ""
+        self._pending = ""
         self._latest_partial = ""
         self._spec_text: str | None = None
         self._play_thread: threading.Thread | None = None
@@ -92,6 +114,10 @@ class VoiceChatService:
 
     def _begin(self):
         self._mic.start(device_id=self._mic_device)
+        try:
+            self._player.open(32000)  # 预开设备，首音频不必等设备打开（率不符播放时重开）
+        except Exception:
+            pass
         self._play_stop.clear()
         self._play_thread = threading.Thread(target=self._play_loop,
                                              name="voice-play", daemon=True)
@@ -194,6 +220,7 @@ class VoiceChatService:
     def _send_llm(self, text: str):
         self._generation += 1
         self._buffer = ""
+        self._pending = ""
         self._state = "thinking"
         messages = [
             {"role": "system", "content": self._system_prompt},
@@ -222,17 +249,20 @@ class VoiceChatService:
             return
         self._state = "speaking"
         self._buffer += text
-        parts = split_sentences(self._buffer)
-        if len(parts) > 1:
-            for sentence in parts[:-1]:
-                self._enqueue_sentence(sentence)
-            self._buffer = parts[-1]
+        fragments, self._buffer = _split_clauses(self._buffer)
+        for fragment in fragments:
+            self._pending += fragment
+            if len(self._pending) >= _MIN_FRAGMENT_CHARS or self._pending.endswith(("。", "！", "？")):
+                self._enqueue_sentence(self._pending)
+                self._pending = ""
 
     def _on_finished(self, rid: str, text: str):
         if rid != self._llm_rid:
             return
-        if self._buffer.strip():
-            self._enqueue_sentence(self._buffer)
+        tail = self._pending + self._buffer
+        if tail.strip():
+            self._enqueue_sentence(tail)
+        self._pending = ""
         self._buffer = ""
 
     def _on_error(self, rid: str, msg: str):
