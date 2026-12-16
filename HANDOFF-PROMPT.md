@@ -222,6 +222,10 @@ key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显
 本机默认麦 = NVIDIA Broadcast 虚拟麦（不交付音频），物理麦 = 设备 1 Newmine，设置页设备选择属阶段 6。
 本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
 
-**下一步：阶段 3 方案待确认**（ChatService 抢跑 + 分句流式豆包云 TTS + waveOut 播放，云路径出声）。
-TTS 协议已核（pet/tts/doubao.py：SSE unidirectional，resource seed-tts-2.0，PCM 可直供）；keyring 无既有 TTS key，
-先试 ASR 同 key 是否获授 seed-tts-2.0，不行再请用户提供。LLM 端点需用户给（OpenAI 兼容 base_url/model/key）。
+**下一步：阶段 3 方案已呈，凭据缺口实测后待用户补**（ChatService 抢跑 + 分句流式豆包云 TTS + waveOut 播放）：
+- **LLM**：用户说之前给过 DeepSeek API——实测找到三把存量 key **全部 401 失效**：keyring `provider/openai-main`
+  （sk-dac…16f8，DeepSeek 官方格式）、AstrBot `cmd_config.json` deepseek provider（sk-cji…sfi5，api.deepseek.com/v1）、
+  SiliconFlow（sk-bmh…voem，api.siliconflow.cn）。**需用户给当前有效 key**。
+- **TTS**：ASR key 实测**未获授** seed-tts-2.0（SSE code 45000030 requested resource not granted，
+  服务端映射 resource volc.seedtts.default）。**需用户在火山控制台给该账号开通语音合成 2.0，或给已开通的 TTS key**；
+  开通后用现有 ASR key 重试即可（协议已核：pet/tts/doubao.py SSE unidirectional，PCM 可直供 waveOut）。
