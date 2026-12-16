@@ -188,7 +188,8 @@
 - 豆包云：天然中文，设置选音色。
 - 外部 GPT-SoVITS：v2Pro/v2/v3 多语言；中文=换中文参考音频+参考文本+`_tts_language=zh`（引擎支持，改参数不改引擎）。
 - 设置页可换：GPT/SoVITS 权重路径、参考音频、参考文本、语言、ASR/TTS 后端、云密钥。换模型不动桌宠代码。
-- 中文参考音频/模型需用户提供（Amadeus 自带日语 Kurisu；用户旧中文 v2 模型曾在 `D:\Users\21903\Documents\GPT SoVITS-RCV 语音模型`，需核实）。
+- 中文参考音频/模型：用户已确认自备。旧路径 `D:\Users\21903\Documents\GPT SoVITS-RCV 语音模型` 已删除；同款 v2 中文训练权重幸存于
+  `D:\大肥鱼直播控制台\third_party\gpt-sovits\voices\默认-鸣潮V2\`（鸣潮-e10.ckpt + 鸣潮_e10_s5220.pth + 参考音频.wav，2026-12-16 核实），是否采用由用户定。
 
 ## 7. 功能模块/热键/菜单接入
 - **功能 id**：`features.py::FEATURES` 加 `FeatureSpec(id="voice_chat", category=CATEGORY_VOICE, menu_action_ids=("voice_chat_toggle",), config_keys=(全部 voice_chat_*), requires=("chat",), optional_deps=("voice",), needs_network=True, needs_paid=True, batch=BATCH_THIRD, ...)`。

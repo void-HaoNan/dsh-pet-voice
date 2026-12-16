@@ -81,6 +81,10 @@
 | **参考** Amadeus | `D:\Users\21903\Documents\Amadeus` | 0.18.0a1 / **AGPL-3.0** | 只取延迟编排思路，不捆本体 |
 
 - **线上仓库**：`https://github.com/void-HaoNan/dsh-pet-voice`（公开，默认分支 `main`，v4.4.0 快照基线；推送目标为 `origin`）。
+- **中台已有 GPT-SoVITS 推理便携版**（2026-12-16 核实）：`D:\大肥鱼直播控制台\third_party\gpt-sovits\` = **V4 整合版_250515**
+  （圈圈AI吧 ooai8 重打包，宣称支持 50 系），只留推理的裁剪版（~9.9GB，env 含 torch CUDA），`api_v2.py`:9880；
+  代码支持 v1/v2/v2Pro/v2ProPlus/v3/v4（**无 v5**）。当前配置 v2 鸣潮训练音色，但 `tts_infer.yaml` custom 权重路径指向已删除的旧目录
+  （原样启动会回退 v2 官方基础权重）；9880 当前未运行。桌宠本地 TTS 计划仍是 v5 nvidia50（见安装指引）；是否复用此 v4 包属阶段 8 决策项。
 - Amadeus 已装依赖（.venv，torch 2.7.0+cu128）+ 资产（Qwen3-ASR、GPT-SoVITS v3 权重等在 `Amadeus/assets/`）；
   大件备份 `D:\Users\21903\Documents\_amadeus_keep`。**做本地外部 GPT-SoVITS/ASR 服务时这些模型可复用，别重下。**
 - **许可证红线**：桌宠 MIT、Amadeus AGPL。**参考机制思路重写进桌宠，不照搬 AGPL 代码**，桌宠保持 MIT。
@@ -131,7 +135,9 @@
 - 豆包云：天然中文，设置选音色即可。
 - 本地外部 GPT-SoVITS：v2Pro/v2/v3 支持中/日/英；中文=换中文参考音频+参考文本+输出语言设中文（引擎支持，改参数不改引擎）。
   Amadeus 自带日语 Kurisu 参考；**用户已确认自备中文模型与中文参考音频**（2026-12-16，中文属配置项不是难题）。
-  旧路径 `D:\Users\21903\Documents\GPT SoVITS-RCV 语音模型` 经 2026-12-16 核实已不存在；现存位置待用户在本地服务阶段（阶段 8）提供。
+  旧路径 `D:\Users\21903\Documents\GPT SoVITS-RCV 语音模型` 经 2026-12-16 核实已不存在；**同款中文训练权重在中台包内幸存**：
+  `D:\大肥鱼直播控制台\third_party\gpt-sovits\voices\默认-鸣潮V2\`（v2 架构：鸣潮-e10.ckpt + 鸣潮_e10_s5220.pth + 参考音频.wav，
+  参考文本「嘿嘿，俺可非常喜欢这个结局」，zh）。是否用这套音色进桌宠由用户定。
 - 设置页可换：GPT/SoVITS 权重路径、参考音频、参考文本、语言、ASR/TTS 后端、云密钥。
 
 ## 七、环境约束（已核实）
