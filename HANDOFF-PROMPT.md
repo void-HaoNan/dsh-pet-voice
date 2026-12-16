@@ -238,6 +238,18 @@ key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显
 方差（595/1208/2557ms）来自按桶首次 CUDA graph 捕获。优化批：启动预热（预捕获 graph 消冷_outlier）+ 首块更短（≥6字）。
 本地 TTS 首块 ~500–670ms 已近 v2 权重合成地板；剩余 TTFA 大头在 LLM 首子句（远程首 token ~0.5–0.8s）。
 
+**完全参考 Amadeus 处理方法（用户 2026-12-17 指令，Explore 调研落档）**：Amadeus 哲学＝不加速单个慢组件，
+把每段用户还在说话/等待的窗口塞进下一组件的工作。按收益排序的可迁移杠杆：
+① **onset 掐起音静音**（GPT-SoVITS 固定生成 ~0.79–1.01s 前奏静音，speech_onset.py -45dBFS/10ms帧+50ms preroll 剪掉）→ 感知提前 ~1s，零风险，最大杠杆；
+② **端点参数 160ms 推测/450ms 确认**（我们现 300/700）→ 省 0.25–0.45s 尾等；
+③ **投机 LLM pending 轮**（短静音投机转写完成即发 LLM、扣住不出声、端点全等放行/不等取消重发，speculative_turn.py）→ 把 LLM 首 token 1.2s 挪进说话尾巴，唯一动 LLM 主项的招；
+④ **首句 11 字早切 + 逐字符流式分句**（FIRST_SENTENCE_EARLY_CUT_CHARS=11，弱标点<5字不算边界）；
+⑤ **首句音频内容寻址缓存**（键含文本+音色+参数+修订号，≤1.5s，first_sentence_audio_cache.py）→ 高频开场 0ms；
+⑥ **口语化 prompt 包 + 承接式开头**（先说话后标签、数句为限、无收尾追问、语言锁放末端）；
+⑦ 打断编排（先断 LLM 再断 TTS、每步独立容错）+ 检索硬预算（记忆150ms/角色500ms 超时即空）。
+Amadeus 本机 deepseek-flash 档实际生效的是①②④⑤⑥（投机 LLM 抢跑被 provider_not_hybrid 门拦掉，hybrid 档才开）。
+搬不动：CUDA Graph sidecar/Work 执行域/turn_admission 重壳（与我们无关）。
+
 **阶段 3 凭据状态**：
 - **LLM ✅**：用户 2026-12-17 补新 DeepSeek key，实测 /v1/models 通过（models: deepseek-flash / deepseek-v4-pro），
   已存 keyring `voice_chat/llm_key`（persisted=True）；端点 https://api.deepseek.com/v1，**选 deepseek-flash**（首 token 快）。

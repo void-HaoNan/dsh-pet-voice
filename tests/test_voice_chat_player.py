@@ -1,8 +1,42 @@
 # -*- coding: utf-8 -*-
 """waveOut 流式播放器：mock WinmmApi 边界，验证调用契约与状态。"""
+import array
+import struct
+
 import pytest
 
-from pet.voice_chat.player import PlayerError, StreamPlayer
+from pet.voice_chat.player import PlayerError, StreamPlayer, trim_leading_silence
+
+
+def _pcm(samples):
+    return struct.pack("<" + "h" * len(samples), *samples)
+
+
+def test_trim_leading_silence():
+    rate = 32000
+    silence = [0] * (rate // 5)  # 0.2s
+    tone = [8000] * (rate // 5)  # 0.2s
+    out = b"".join(trim_leading_silence([_pcm(silence + tone)], rate))
+    s = array.array("h")
+    s.frombytes(out)
+    assert len(s) < len(silence + tone)  # 剪掉了大部分静音
+    assert len(s) >= len(tone)  # 有声内容全在
+    assert max(s) == 8000
+
+
+def test_trim_all_silence_empty():
+    rate = 32000
+    out = b"".join(trim_leading_silence([_pcm([0] * rate)], rate))
+    assert out == b""
+
+
+def test_trim_voiced_from_start_passthrough():
+    rate = 32000
+    tone = [8000] * (rate // 5)
+    out = b"".join(trim_leading_silence([_pcm(tone)], rate))
+    s = array.array("h")
+    s.frombytes(out)
+    assert len(s) == len(tone)  # preroll 从 0 起，全保留
 
 
 class FakeApi:

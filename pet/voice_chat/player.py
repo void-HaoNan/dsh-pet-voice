@@ -6,6 +6,41 @@ write 非阻塞（~0.2ms 级），reset 立即截断（打断用），close 收�
 """
 from __future__ import annotations
 
+import array
+import math
+
+
+def trim_leading_silence(chunks, sample_rate: int, *,
+                         threshold_dbfs: float = -45.0, preroll_ms: int = 50):
+    """剪掉 TTS 起音静音，保留 preroll（Amadeus speech_onset 同思路）。
+
+    GPT-SoVITS 每请求前固定生成一段起音静音（本机 v5 实测 ~0.18s，Amadeus v3 ~0.8–1.0s）。
+    按 10ms 帧 RMS 找首个有声帧（-45dBFS），从其前 preroll_ms 处开始 yield，其余直通。
+    纯逻辑可单测；只缓冲到首个有声样本（几十 KB），不破坏后续流式。
+    """
+    threshold = (10 ** (threshold_dbfs / 20.0)) * 32768.0
+    frame = max(1, sample_rate // 100)  # 10ms
+    preroll = sample_rate * preroll_ms // 1000
+    pending = array.array("h")
+    scanned = 0
+    started = False
+    for chunk in chunks:
+        if started:
+            yield chunk
+            continue
+        pending.frombytes(chunk[: len(chunk) - len(chunk) % 2])
+        while scanned + frame <= len(pending):
+            seg = pending[scanned:scanned + frame]
+            rms = math.sqrt(sum(x * x for x in seg) / frame)
+            if rms > threshold:
+                cut = max(0, scanned - preroll)
+                started = True
+                yield pending[cut:].tobytes()
+                pending = array.array("h")
+                break
+            scanned += frame
+    # 全静音：不 yield（无有声内容）
+
 
 class PlayerError(RuntimeError):
     """播放设备不可用/状态错误。"""

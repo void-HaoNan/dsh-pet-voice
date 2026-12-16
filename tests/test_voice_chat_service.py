@@ -171,6 +171,41 @@ def test_empty_final_no_send(qapp):
     assert chat.sent == []
 
 
+def test_speculative_holds_playback_until_confirm(qapp):
+    svc, chat, tts, player = make_service()
+    svc._play_stop.clear()
+    svc._latest_partial = "你好"
+    svc._on_endpoint("probable_end")
+    assert svc._speculative is True
+    rid = chat.sent[0][0]
+    chat.delta.emit(rid, "你好呀。")
+    pump(qapp)
+    t = threading.Thread(target=svc._play_loop, daemon=True)
+    t.start()
+    time.sleep(0.3)
+    assert tts.asked == []  # 未确认，门控扣住不合成
+    svc._on_final("你好")  # 全等→放行
+    t0 = time.perf_counter()
+    while not tts.asked and time.perf_counter() - t0 < 3.0:
+        time.sleep(0.01)
+    assert tts.asked == ["你好呀。"]
+    svc._play_stop.set()
+    svc._sentences.put(None)
+    t.join(3.0)
+
+
+def test_speculative_mismatch_cancels_resends(qapp):
+    svc, chat, _, _ = make_service()
+    svc._latest_partial = "你好"
+    svc._on_endpoint("probable_end")
+    gen1 = svc.generation
+    svc._on_final("你好世界")  # 不等→取消重发
+    assert chat.stops == 1
+    assert len(chat.sent) == 2
+    assert svc.generation > gen1
+    assert svc._speculative is False
+
+
 def test_playback_writes_and_generation_drops_stale(qapp):
     svc, _, tts, player = make_service()
     svc._play_stop.clear()

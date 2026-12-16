@@ -28,11 +28,13 @@ from .endpoint import (
     EndpointDetector,
 )
 from .mic import MicSource
+from .player import trim_leading_silence
 
 DEFAULT_SYSTEM_PROMPT = (
-    "你是大肥鱼，一只蓝色胖鱼桌宠，住在用户桌面上。说话简短、口语化、友好，"
-    "每次回复控制在两三句以内，适合语音朗读。用中文回复。"
-    "第一句尽量短（10字以内），先开口再展开。"
+    "你是大肥鱼，一只蓝色胖鱼桌宠，住在用户桌面上。用中文口语回复，像朋友聊天。"
+    "开头先用一句极短的自然口语承接（2-10字，如「嘿嘿」「让我想想」「哈喽」），"
+    "紧接着直接说实质内容，不要再寒暄。每次回复两三句以内，简短适合朗读；"
+    "不要反问收尾、不要重复用户的话、不用 markdown/列表/括号标签。"
 )
 
 #: 子句级喂入 TTS（蓝图 M4：子句级而非整句，首块延迟实测 cut5 1208→669ms）
@@ -58,7 +60,7 @@ def _split_clauses(buffer: str) -> tuple[list[str], str]:
 class VoiceChatService:
     def __init__(self, *, chat_service, provider_config, tts, player,
                  asr_key: str = "", mic_device: int | None = None,
-                 rms_threshold: float = 300.0, short_ms: int = 300, long_ms: int = 700,
+                 rms_threshold: float = 300.0, short_ms: int = 160, long_ms: int = 450,
                  system_prompt: str = DEFAULT_SYSTEM_PROMPT, log=print):
         self._chat = chat_service
         self._config = provider_config
@@ -82,6 +84,9 @@ class VoiceChatService:
         self._frag_count = 0
         self._latest_partial = ""
         self._spec_text: str | None = None
+        self._speculative = False
+        self._turn_gate = threading.Event()
+        self._turn_gate.set()
         self._play_thread: threading.Thread | None = None
         self._play_stop = threading.Event()
         self._timer = None
@@ -194,12 +199,24 @@ class VoiceChatService:
         elif event == PROBABLE_END:
             if self._latest_partial and self._spec_text is None:
                 self._spec_text = self._latest_partial
-                self._send_llm(self._spec_text)
+                self._send_llm(self._spec_text, speculative=True)
         elif event == DEFINITE_END:
             if self._asr is not None:
                 self._asr.stop()
         elif event == SPEECH_RESUME:
-            pass  # 推测作废由 _on_final 的差异重发处理
+            # 说话恢复：作废未确认的投机轮（Amadeus invalidate 同思路），重新武装
+            if self._speculative and self._spec_text is not None:
+                try:
+                    self._chat.stop()
+                except Exception:
+                    pass
+                self._generation += 1
+                self._spec_text = None
+                self._speculative = False
+                self._turn_gate.set()
+                self._buffer = ""
+                self._pending = ""
+                self._state = "listening"
 
     def _open_asr(self):
         if self._asr is not None and not self._asr.is_closed():
@@ -221,12 +238,18 @@ class VoiceChatService:
             self._asr = None
 
     # ---- LLM ----
-    def _send_llm(self, text: str):
+    def _send_llm(self, text: str, speculative: bool = False):
         self._generation += 1
         self._buffer = ""
         self._pending = ""
         self._frag_count = 0
         self._state = "thinking"
+        # pending 轮门控：投机请求扣住播放，端点全等才放行（Amadeus speculative_turn 同思路）
+        self._speculative = speculative
+        if speculative:
+            self._turn_gate.clear()
+        else:
+            self._turn_gate.set()
         messages = [
             {"role": "system", "content": self._system_prompt},
             {"role": "user", "content": text},
@@ -244,10 +267,14 @@ class VoiceChatService:
             except Exception:
                 pass
             self._spec_text = None
-            self._send_llm(text)
+            self._send_llm(text)  # 不等→取消重发（gen 前进丢弃已排队的投机句）
         elif self._spec_text is None:
             self._send_llm(text)
-        # 推测文本与终句一致：沿用已在跑的请求
+        else:
+            # 推测文本与终句全等：放行门控，沿用已在跑的请求（首 token 已抢进说话尾巴）
+            self._spec_text = None
+            self._speculative = False
+            self._turn_gate.set()
 
     def _on_delta(self, rid: str, text: str):
         if rid != self._llm_rid:
@@ -296,12 +323,18 @@ class VoiceChatService:
             gen, sentence = item
             if gen != self._generation:
                 continue
+            # pending 轮门控：投机句扣住等端点确认；gen 前进（作废）即丢弃
+            while self._speculative and gen == self._generation and not self._play_stop.is_set():
+                if self._turn_gate.wait(timeout=0.1):
+                    break
+            if gen != self._generation or self._play_stop.is_set():
+                continue
             try:
                 stream = self._tts.open_stream(sentence)
                 if self._player.sample_rate != stream.format.sample_rate:
                     self._player.open(stream.format.sample_rate,
                                       stream.format.channels, stream.format.bits)
-                for pcm in stream:
+                for pcm in trim_leading_silence(stream, stream.format.sample_rate):
                     if gen != self._generation or self._play_stop.is_set():
                         break
                     if self.first_audio_at is None:
