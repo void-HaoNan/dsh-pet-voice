@@ -3,7 +3,8 @@
 > 配套：`ARCHITECTURE-DIRECTION.md`（方向/难题/行为定稿）、`IMPLEMENTATION-BLUEPRINT.md`（文件级集成缝/冲突 C1–C13）、
 > `HANDOFF-PROMPT.md`（需求/环境/纪律）。本文件把**细节工作**拆成可并行认领的工作包，先定接口契约再并行开发。
 > 行为决策已定稿（方向文档 §6），工作包不得更改行为规则；数值调优在各包内给可调默认。
-> 目标仓库：`D:\Users\21903\Documents\dsh-pet-indesktop`（v4.4.0，MIT）。**未改代码前各包先出实现方案。**
+> 目标仓库：本地 `D:\Users\21903\Documents\dsh-pet-indesktop`，线上 `void-HaoNan/dsh-pet-voice`（公开，`main` = v4.4.0 快照，MIT）。
+> **未改代码前各包先出实现方案；文档先行、与改动同步（见 §3）。**
 
 ## 0. 接口契约（先冻结，供并行开发互不阻塞）
 
@@ -48,7 +49,7 @@ class BubbleGateway:  show(text,source,priority)->bool                   # 原�
 - **批次B**：WP2（需WP1文本接口+WP3）、WP5（需WP4 player+WP2）。
 - **批次C**：WP6（汇总各包配置键）、WP7（最后打包）。
 - 每包交付：实现方案→代码→**自测证据（延迟/质量实测数字）**→回归（不破坏原生面板/既有功能）。
-- 冲突面（C1–C13）归口：C1/C2→WP3/WP5；C3/C4/C5→WP5/WP8；C6/C7→WP5；C8/C9/C10→WP6；C11→WP2；C12/C13→WP3/WP6。
+- 冲突面（BLUEPRINT §8 C1–C13）归口：C1/C12→WP3；C2/C3/C4→WP5；C5/C6→WP8（协同 WP5）；C7→WP3/WP5；C8/C9/C10→WP6；C11→WP2；C13→WP6/WP7。
 
 ## 3. 纪律（所有包遵守）
 
@@ -56,3 +57,5 @@ class BubbleGateway:  show(text,source,priority)->bool                   # 原�
 - 轻量：桌宠不捆 torch/重模型；GPT-SoVITS 外部服务；新依赖登记 requirements+构建守卫。
 - 与原生面板/会话/气泡/设置兼容（走既有缝，见 BLUEPRINT）；改既有代码最小化（C2 必改点除外）。
 - 全程中文文档；验证后才报完成；细节数值调优留可调接口。
+- **文档先行、与改动同步**：每包动手前先更新相关文档（方案/状态），交付后回写实测证据；状态统一回写 HANDOFF-PROMPT §十一；
+  新文档按 docs/INDEX.md 入场规则登记并互链。目的是让其他 agent 无缝接管。

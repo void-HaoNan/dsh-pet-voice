@@ -1,5 +1,8 @@
 # GPT-SoVITS 本地语音引擎 · 安装指引（桌宠实时语音聊天用）
 
+> 基线：2026-12-16，按 RTX 5060 Laptop 8GB 判定；目标仓库 dsh-pet-voice main（v4.4.0 快照）。
+> 配套：`HANDOFF-PROMPT.md`（需求/纪律）、`IMPLEMENTATION-BLUEPRINT.md` §3.5/§4.5（TTS 接入与性能判定）。
+
 ## 一、这是什么、为什么要装
 
 **GPT-SoVITS** 是一个**本地语音合成（TTS）引擎**：给它一段文字 + 一段参考音频，它就用参考音色把文字读出来。

@@ -1,8 +1,9 @@
 # 实现蓝图：dsh-pet-indesktop 轻量化·超低延迟实时语音聊天（含打包）
 
 > 细节级实施编排。所有文件/类/方法/行号取自 v4.4.0 实测测绘。围绕核心需求：
-> **轻量正常安装 + 超低延迟实时语音 + 气泡显示回复 + 中文 + 设置可换模型/参考/语言 + 可打包成应用**。
-> 配套交接见 `HANDOFF-PROMPT.md`。本蓝图确认后再动代码。
+> **轻量正常安装 + 超低延迟实时语音 + 气泡显示回复 + 中文 + 设置可换模型/参考/语言 + 直播弹幕（本期必做）+ 可打包成应用**。
+> 配套交接见 `HANDOFF-PROMPT.md`（当前状态 §十一）。本蓝图确认后再动代码。
+> **基线**：dsh-pet-voice main（v4.4.0 快照），2026-12-16；行为规则以方向文档 §6 定稿为准。
 
 ---
 
@@ -60,6 +61,11 @@
 | `player.py` | waveOut 流式播放 + 打断 | 复用 `sound_winmm.WinmmApi`（open/write/reset）；独立通道 |
 | `service.py` | `VoiceChatService` 编排器 | **非 QObject**，AppShell 持引用；状态机+generation；拆句复用 `chat_reply_voice.split_sentences` |
 | `settings_page.py` | `VoiceChatSettingsPage(QWidget)` + `apply_to_config()` | 仿 `voice/chime_settings.py`；独立模块 |
+| `danmaku_source.py` | 弹幕采集（复制中台 bili/douyin 方案，§13） | 独立采集模块；勿走 agent_link tail；平台/房间/cookie 进设置 |
+| `arbiter.py` | `InputArbiter` 输入仲裁（麦绝对优先/麦打断弹幕/混合回复） | 行为按方向 §6 定稿；批处理/冷却/相关性阈值可调 |
+| `prompt_merge.py` | 麦+弹幕合并 prompt（弹幕作受控背景上下文） | 防自问自答；人格史隔离（C7/C12） |
+| `bubble_gateway.py` | 气泡单一网关（show_bubble/show_alert 仲裁） | 抄 chime._bubble 五段判定；避开 _interactive_active（C3） |
+| `audio_arbiter.py` | 出声仲裁（实时 waveOut vs 报时/朗读） | claim/release/preempt+租约；麦>弹幕>报时/朗读（C4） |
 
 ## 3. 逐环节实现细节
 
@@ -162,7 +168,9 @@
 `_tts_backend`(gpt_sovits|doubao_cloud) / `_tts_url` / `_tts_model_gpt` / `_tts_model_sovits` /
 `_tts_ref_audio` / `_tts_ref_text` / `_tts_language` / `_tts_voice`(豆包音色) /
 `_input_device` / `_output_device` / `_interrupt_enabled` / `_bubble_enabled` /
-`_endpoint_short_ms` / `_endpoint_long_ms` / `_endpoint_rms` / `hotkey_voice_chat`。
+`_endpoint_short_ms` / `_endpoint_long_ms` / `_endpoint_rms` / `hotkey_voice_chat` /
+`_danmaku_enabled`(False) / `_danmaku_platform`(off|bili|douyin) / `_danmaku_room_id` / `_danmaku_batch_window_ms` / `_danmaku_cooldown_ms`。
+弹幕 cookie 属敏感信息：走 `secret_ref="voice_chat/danmaku_cookie"` 进 keyring，**不进 config.json**（与云密钥同纪律）。
 - 登记：`config.py:_initial_data`（~1327 后）+ `reload` 白名单（1499-1665）+（需兜底）`set` 归一集合（2234-2303）+`_normalize_pet_settings`。
 - **测试快照同步**：`tests/test_config_schema.py::RELOAD_WHITELIST_SNAPSHOT`（计数注释 162→新值）+ `DEFAULTS_SNAPSHOT`。
 - 云密钥不进 config：`TtsField(kind="secret", secret_ref="voice_chat/doubao_key")` → `tts_secrets`（keyring，service `dsh-pet-standalone`）。
@@ -203,6 +211,24 @@
 - `modern_settings_dialog.py`：构造页对象+语音域装配+_write_config（只接线，校准行数预算）。
 - `requirements.txt`：仅当引入新包（如 websockets）；同步复查 build_onedir.ps1 排除清单+slim_bundle 三表+test_runtime_dependencies。
 
+### 8.1 冲突面与改动点 C1–C13（方向 §7 / WORK-PACKAGES 归口依据）
+
+| # | 冲突面/改动点 | 归口 |
+|---|---|---|
+| C1 | ChatService 接线顺序：先落 `_active_request_id` 再 send；delta 拆句不走 ChatReplyReader | WP3 |
+| C2 | **助手回复朗读二次出声抑制**：chat_reply_voice 朗读与实时语音互斥（**唯一必改既有代码点**） | WP5 |
+| C3 | 气泡单一网关：show_bubble/show_alert 仲裁 + chime._bubble 五段判定 + 避开 `_interactive_active` 审批态 | WP5 |
+| C4 | 出声仲裁：实时 waveOut vs 报时/朗读 QMediaPlayer，claim/release/preempt+租约 | WP5 |
+| C5 | 打断链路：generation 令牌 + ChatService.stop + TTS 取消 + player.reset + 清气泡/合成队列 | WP8/WP5 |
+| C6 | AEC/回声与 backchannel：播放尾 guard 防误触；观众附和不视为打断 | WP8 |
+| C7 | 会话隔离：语音/弹幕各独立 ChatService 实例 + SessionStore 会话，防直播噪声污染人格史 | WP3/WP5 |
+| C8 | 配置键登记：defaults + reload 白名单 + set 归一 + 测试快照 + SETTINGS-CHANGE-GATES 12 字段 | WP6 |
+| C9 | 设置对话框行数预算 2722：新页独立模块，涨行校准 test_architecture | WP6 |
+| C10 | 功能门控与死开关：FeatureSpec 三层门 + 不动 MIGRATION_BASELINE + `_apply_external_config_change` 必挂 | WP6 |
+| C11 | 弹幕采集独立性：复制 bili/douyin 采集进 `pet/voice_chat/`，勿走 agent_link tail，不依赖运行中台 | WP2 |
+| C12 | 合并 prompt 语义：弹幕作受控背景上下文（「主播没提起就别主动回应」前缀），防自问自答 | WP3 |
+| C13 | 依赖守卫：新 import 五处同步（requirements/构建脚本/verify 门/slim 三表/运行时依赖测试） | WP6/WP7 |
+
 ## 9. 打包成应用（轻量化）
 - **入口**：`packaging/pet_entry.py`（冻结包真 __main__）；构建 `scripts/build_onedir.ps1`（无 .spec，参数内联，**onedir**）。
 - **不捆重模型**：ASR/TTS 走云 HTTP/WS + 外部本地 URL；torch/transformers 已在 `--exclude-module`。麦克风/播放 ctypes 零依赖。
@@ -225,14 +251,15 @@
 
 | # | 阶段 | 验证方法/命令 | 通过标准 | 需用户 |
 |---|---|---|---|---|
-| 1 | 桌宠轻量基线 | .venv 装 PySide6 等(不装 torch)，`python -m pet` | 桌宠正常跑 | 目视 |
+| 1 | 桌宠轻量基线 | .venv 装 PySide6 等(不装 torch)+ruff/全量 pytest+`python -m pet` | 门禁全绿+桌宠正常跑（**进行中**） | 目视 |
 | 2 | mic+endpoint+ASR | headless 脚本 waveIn 采集+能量端点+豆包云 ASR | 说中文→final 文本准确；端点后等待≈0 | 说 |
 | 3 | LLM 抢跑+TTS 流式+player | 接 ChatService delta 拆句+豆包云 TTS+waveOut | 首句低延迟出声 | 听 |
 | 4 | 打断 barge-in | 播放中插话 | 立即停转听 | 说 |
-| 5 | 气泡+UI+热键+菜单+功能开关 | GUI 操作 | 气泡显回复、一键停、热键/菜单/开关生效 | 目视/操作 |
-| 6 | 设置页+中文+换模型/参考/语言 | 设置页改配置 | 中文输出、换后端/模型/语言生效 | 操作 |
-| 7 | 外部 GPT-SoVITS 服务（可选本地） | 另装服务+桌宠连 URL | 本地中文流式低延迟 | 听 |
-| 8 | 打包 | build_onedir.ps1 + iss | 轻量安装包/便携版跑通全链路 | 安装实测 |
+| 5 | 气泡+UI+热键+菜单+功能门控 | GUI 操作 | 气泡显回复、一键停、热键/菜单/开关生效 | 目视/操作 |
+| 6 | 设置页+hwprobe+中文+换模型/参考/语言 | 设置页改配置 | 中文输出、换后端/模型/语言生效 | 操作 |
+| 7 | **弹幕核心输入**（本期必做） | 采集+InputArbiter 用例+真实直播间 | 麦打断弹幕/混合回复/筛选限流生效；不叠音 | 操作/听 |
+| 8 | 外部本地服务（GPT-SoVITS v5+本地 ASR，可选） | 另装服务+桌宠连 URL | 本地中文流式低延迟、后端可切 | 听 |
+| 9 | 打包+端到端 | build_onedir.ps1 + iss | 轻量安装包/便携版跑通全链路 | 安装实测 |
 
 每阶段做完用户实测确认才进下一项；性能给实测数字。
 
@@ -247,23 +274,27 @@
 8. **代理卡 torch R2** → 桌宠本体不装 torch；外部服务侧用 uv export+pip 配方/SJTU 镜像。
 9. **shell 坑** → curl.exe、PYTHONUTF8、python -c 多语句写临时脚本、cmd 同行 %K% 不展开。
 
-## 13. 未来扩展：直播间弹幕接入（用户后续需求，架构现在预留）
+## 13. 弹幕核心输入（本期必做，行为已定稿；2026-12-16 同步取代旧「未来扩展/预留」口径）
 
-参考项目 **`D:\大肥鱼直播控制台`**（直播中台，与桌宠同一作者生态）。**本期不实现，但编排器要预留多输入源+仲裁，避免返工。**
+**弹幕是本期必做核心输入**（用户定稿，不是未来扩展）。行为规则以方向文档 §6 定稿为准；中台**只作参考、不是依赖**。
 
-- **弹幕来源接口**（中台 hub，端口 **8897**，HTTP+WS）：
-  - WS `/ws`：弹幕/互动事件广播（弹幕/进场/关注/礼物/醒目留言，统一事件含 `source` 字段）。
-  - `data/events.jsonl`：采集独立进程（`bili_capture.py`/`douyin_capture.py`）写入，中台断点续读+补播 120s。
-  - `GET /context/live`：统一现场汇总（弹幕最近 180s≤8 条 + 主播最后一句 + 屏幕 + 电脑声音），去重（类型+昵称+正文 120s）、
-    相关性（模型判+规则兜底，不卡回复链路）、摘要 320 字、主播说话时弹幕降优先级。
-- **出声仲裁**（`speech_arbiter.py`，优先级高→低）：**观众弹幕 viewer(4) > 麦克风 mic(3) > 解说 commentary(2) > 主动 proactive(1.5) > 空闲 idle(1)**；
-  `claim(kind)->(ok,preempted)`/`release(kind)`，租约 120s 防崩占。桌宠语音编排器接入弹幕时**复用这套优先级**：弹幕回复抢占麦克风回复。
-- **编排器预留**：`service.py` 的输入源做成抽象（`MicSource` 本期；`DanmakuSource` 后续连 hub 8897 WS/`/context/live`），
-  统一进 `endpoint→ASR(弹幕跳过 ASR，文本直入)→LLM→TTS→player→bubble`；仲裁器决定哪路出声。
-  弹幕文本已是文字，**跳过 ASR/端点**直接进 LLM；麦克风走完整 ASR 链。
-- **配置预留**：`voice_chat_danmaku_enabled`(False) / `_danmaku_hub_url`(http://127.0.0.1:8897) / `_danmaku_priority`，本期可先登记默认关。
-- 中台 TTS 也走 GPT-SoVITS 9880、豆包 ASR（`asr_doubao_stream.py` 与桌宠同源），后端可共享。
+- **来源 = 复制中台采集方案进桌宠**（C11）：参考 `D:\大肥鱼直播控制台` 的 `bili_capture.py`/`douyin_capture.py` + 抓取库，
+  复制集成进 `pet/voice_chat/danmaku_source.py`（独立采集模块，**勿走 agent_link tail**）。平台/房间号/cookie 在桌宠设置里配
+  （cookie 走 keyring，见 §5.1）；**桌宠自带采集、不依赖运行中的中台**。
+- **中台参考面**（只参考做法，不连它的服务）：
+  - 事件形态：弹幕/进场/关注/礼物/醒目留言统一事件（含 `source` 字段）；`data/events.jsonl` 断点续读+补播 120s 的做法。
+  - `GET /context/live` 的去重（类型+昵称+正文 120s）、相关性（模型判+规则兜底，不卡回复链路）、摘要 320 字做法。
+  - `speech_arbiter.py` 的 claim/release/preempt+租约 120s **模式**（进程内实现）。其「观众弹幕>麦克风」优先级**不采用**。
+- **输入仲裁（方向 §6 定稿，arbiter.py 实现）**：
+  - **麦克风绝对优先**；麦到达立即取消在跑弹幕的 LLM+TTS+播放，转回麦。
+  - **混合回复**：麦在说话→未消费弹幕附在麦回复后一句总结（总结即消费，标记后不再独立触发）；麦闲+弹幕有新内容→冷却后独立批处理回复。
+  - **相关性筛选+限流**：只回提问/互动/礼物/醒目留言；批处理+冷却防刷屏；水弹幕不逐条回。
+  - 批处理窗口/冷却/相关性阈值为可调默认（`_danmaku_batch_window_ms`/`_danmaku_cooldown_ms`），数值调优延后。
+- **数据流**：弹幕文本**跳过 ASR/端点** → InputArbiter → 合并 prompt（C12，弹幕作受控背景上下文）→ LLM → 分句 → TTS → player + 气泡网关。
+  麦克风走完整 ASR 链。出声仲裁优先级：**麦 > 弹幕 > 报时/朗读**（C4）；气泡走单一网关（C3）。
+- **会话隔离**（C7）：弹幕回复用独立 ChatService 实例 + SessionStore 会话，防直播噪声污染人格史。
+- backchannel（观众附和）不视为打断（难题⑥，WP8）。
 
 ---
 
-**当前未改任何桌宠代码。** 本蓝图确认后从阶段 1 开始，逐项用户验收。弹幕接入为后续阶段，本期仅预留接口。
+**当前未改任何桌宠产品代码**（仅仓库基线与文档）。阶段 1 进行中，状态见 `HANDOFF-PROMPT.md` §十一；弹幕为本期核心必做（§13），行为按方向 §6 定稿。

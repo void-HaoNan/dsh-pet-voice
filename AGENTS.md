@@ -157,6 +157,15 @@ after — timers/threads/hotkeys/precaches stay off). Gating tests:
 - Keep QLocal test server names short. POSIX converts names to Unix socket paths,
   whose limit includes the system temporary-directory prefix.
 
+## Voice-rebuild documentation discipline (docs-first, 2026-12-16)
+
+本仓库是 dsh-pet-voice 的语音改造基线（v4.4.0 快照，线上 `void-HaoNan/dsh-pet-voice`）。用户硬纪律：
+**做任何实际改动之前，先更新并分类好所有相关文档；改动后立即同步回写**——文档与代码永远同步，让其他 agent 无缝接管。
+
+- 接管入口 `HANDOFF-PROMPT.md`（需求/环境/纪律/**§十一 当前进度与接管指引 = 唯一状态入口**）；方向 `ARCHITECTURE-DIRECTION.md`（行为 §6 定稿）；
+  蓝图 `IMPLEMENTATION-BLUEPRINT.md`（文件级/C1–C13）；工单 `WORK-PACKAGES.md`（WP1–WP8）；安装 `GPT-SOVITS-安装指引.md`。均已登记 `docs/INDEX.md`。
+- 行为规则以方向 §6 定稿为准（麦绝对优先/麦打断弹幕/混合回复等），不得擅改；新文档按 INDEX 入场规则登记并互链。
+
 ## Delivery evidence discipline (2026-09-22 起，硬要求)
 
 每个 PR 必须交付**三份证据**，缺一即视为未完成，审查时按缺陷提出

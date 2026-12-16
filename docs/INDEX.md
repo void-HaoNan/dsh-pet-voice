@@ -30,9 +30,14 @@
 | [`PRODUCT-STATUS-2026-10-09.md`](PRODUCT-STATUS-2026-10-09.md) | 2026-10-11 当前状态快照：分开源码、候选包、实机证据与待验证项，包含 issues/PR 适用性分类。 | 恢复工作或引用最新进度前必读；先核对证据的源码范围和包摘要，不能把旧全量或局部测试当作当前三端通过。 |
 | [`PRODUCT-NEXT-STEPS-SPEC-2026-10-09.md`](PRODUCT-NEXT-STEPS-SPEC-2026-10-09.md) | 本版目标契约：固定身份、设置作用域、提醒、扩展与三端交付门；后续 DLC 与本版分开。 | 修改上述行为或准备提交前必读；按文首最新授权，本版收口及全产品确认后可自主提交 PR，未放行提前发布、合并或跳过验收。 |
 | [`../README.md`](../README.md) | 主说明，**用户优先**：下载/安装/使用/功能/隐私/已知限制/求助在前，开发者入口与约束在后（详细开发约束以 `AGENTS.md` 与 `docs/` 为准；逐条变更史已下沉到 [`CHANGELOG-ARCHIVE-2026-10.md`](CHANGELOG-ARCHIVE-2026-10.md)，素材制作链下沉到 [`ASSET-PIPELINE.md`](ASSET-PIPELINE.md)，模块一览/Harness 机制/性能内存口径下沉到 [`DEV-HANDOVER.md`](DEV-HANDOVER.md) §10）。 | 第一次接触项目；查用户可见行为、发布形态、上游同步状态、当前版本是否已发布。**工程细节（模块职责、端口/反查口径、内存调节键、包体与内存实测）不要在 README 里找**——按上句的下沉去向查。 |
-| [`../AGENTS.md`](../AGENTS.md) | 工程指南：项目结构、变更纪律、CI 成本纪律、"Context pointers" 触发表、agent skills 入口。 | 提交任何代码之前；尤其改动碰撞选举、ffmpeg 派生、打包、菜单、设置、PR 合并前，先查 "Context pointers"。 |
+| [`../AGENTS.md`](../AGENTS.md) | 工程指南：项目结构、变更纪律、CI 成本纪律、"Context pointers" 触发表、agent skills 入口、**语音改造文档纪律（docs-first）**。 | 提交任何代码之前；尤其改动碰撞选举、ffmpeg 派生、打包、菜单、设置、PR 合并前，先查 "Context pointers"；语音改造接管先读 [`../HANDOFF-PROMPT.md`](../HANDOFF-PROMPT.md)。 |
 | [`../CONTEXT.md`](../CONTEXT.md) | 领域术语表（Shared UX Contract / Settings System / Menu Action Model / Report Gate / Session-End Spawn Freeze 等）与禁用说法。 | 命名新概念、写设计文档、或需要确认"这个词在本项目里到底指什么"时；提案与既有术语冲突时必须先读。 |
 | [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | 第三方素材、组件**与随包分发的第三方二进制**（如 `resources/presentmon/` 的帧率采集后端及其 MIT 原文）的授权声明；本文件本身随桌面三端产物（`_internal/`）与 APK 资产分发。 | 新增/替换动画素材、图标、字体、第三方库，或**把任何第三方二进制（含内置音效）随包分发**时（后者另有构建期的 sha256/架构门与 `--add-data` 接线守卫，见 [`ONEDIR_PACKAGING.md`](ONEDIR_PACKAGING.md) 第一、四节与 [`ANDROID.md`](ANDROID.md)）；素材制作与入库流程见 [`ASSET-PIPELINE.md`](ASSET-PIPELINE.md)，新素材的来源署名必须同步回本文。 |
+| [`../HANDOFF-PROMPT.md`](../HANDOFF-PROMPT.md) | 语音改造接管入口（基线 dsh-pet-voice main / v4.4.0 快照，2026-12-16）：全部需求、轻量化架构总纲、已核实集成缝与环境、工作纪律、**§十一 当前进度与接管指引（唯一状态入口）**。 | 接手语音改造时第一份必读；开始任何阶段前查 §十一 状态与 §八纪律；改动后把状态回写到这里。 |
+| [`../ARCHITECTURE-DIRECTION.md`](../ARCHITECTURE-DIRECTION.md) | 方向与流水线 M1–M6、六大难题与解决方向（附工程/论文参考）、**§6 行为定稿**（麦绝对优先/麦打断弹幕/混合回复等 8 项）、与原生面板兼容面。 | 改语音/弹幕行为规则之前；判断难题归口与外部参考来源时。 |
+| [`../IMPLEMENTATION-BLUEPRINT.md`](../IMPLEMENTATION-BLUEPRINT.md) | 文件级蓝图（v4.4.0 实测测绘）：`pet/voice_chat/` 新增文件、配置键三处登记、既有改动点 **C1–C13**、打包路径、9 阶段验证表。 | 实施任何 WP 工作包之前；改配置键/设置页/功能门控之前。 |
+| [`../WORK-PACKAGES.md`](../WORK-PACKAGES.md) | WP1–WP8 并行工单：接口契约（先冻结）、批次建议、C1–C13 归口、每包验证门。 | 派发/认领子智能体工作包时；冻结跨包接口之前。 |
+| [`../GPT-SOVITS-安装指引.md`](../GPT-SOVITS-安装指引.md) | 用户自装外部 GPT-SoVITS v5 nvidia50 整合包（按 RTX 5060 Laptop 8GB 判定）：版本选择/下载链接/api_v2.py 启动/桌宠设置填写。 | 做本地 TTS 外部服务（阶段 8）时；用户问安装/显卡要求时。 |
 
 ---
 
