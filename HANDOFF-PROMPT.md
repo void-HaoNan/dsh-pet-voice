@@ -213,10 +213,15 @@
 
 **接管顺序**：本文件（§八纪律 + 本节状态）→ `ARCHITECTURE-DIRECTION.md`（方向/行为定稿）→ `IMPLEMENTATION-BLUEPRINT.md`（文件级）→ `WORK-PACKAGES.md`（工单）。
 
-**当前：阶段 2 技术门禁全绿，质量门待用户确认**（分支 `feat/voice-phase2-mic-asr`，证据见 `docs/PR-REPORT-VOICE-PHASE2-MIC-ASR-2026-12-17.md`）：
+**当前：阶段 2 已合并 main（`cfefb42`），推送待网络恢复**（证据见 `docs/PR-REPORT-VOICE-PHASE2-MIC-ASR-2026-12-17.md`）：
 `pet/voice_chat/` 三模块（mic/endpoint/asr）测试先行 29 例红→绿；headless 真机验收 3 句终句 0 错误，
 **端点后等待 78/91ms**、建连 220–270ms、60 帧/6s；全量 **9092P/0F/18S（29:01）**、ruff 全绿。
 修复 waveIn 回调消息常量（本机实测 0x3C0，原 0x3C2 静默丢帧）+ WAVEFORMATEX _pack_=1。
 key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显式声明 + collect-all（slim 三表无需改）。
-**待用户确认转写文本与实际说话一致后合并 main**。本机默认麦 = NVIDIA Broadcast 虚拟麦（不交付音频），物理麦 = 设备 1 Newmine，
-设置页设备选择属阶段 6。本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
+用户以「继续」确认质量门，已快进合并（12 文件 +1197）；**推送暂阻于网络（代理未运行 + 直连超时），Clash 开启后补推**。
+本机默认麦 = NVIDIA Broadcast 虚拟麦（不交付音频），物理麦 = 设备 1 Newmine，设置页设备选择属阶段 6。
+本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
+
+**下一步：阶段 3 方案待确认**（ChatService 抢跑 + 分句流式豆包云 TTS + waveOut 播放，云路径出声）。
+TTS 协议已核（pet/tts/doubao.py：SSE unidirectional，resource seed-tts-2.0，PCM 可直供）；keyring 无既有 TTS key，
+先试 ASR 同 key 是否获授 seed-tts-2.0，不行再请用户提供。LLM 端点需用户给（OpenAI 兼容 base_url/model/key）。
