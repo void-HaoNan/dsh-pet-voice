@@ -226,6 +226,8 @@ key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显
 - **LLM**：用户说之前给过 DeepSeek API——实测找到三把存量 key **全部 401 失效**：keyring `provider/openai-main`
   （sk-dac…16f8，DeepSeek 官方格式）、AstrBot `cmd_config.json` deepseek provider（sk-cji…sfi5，api.deepseek.com/v1）、
   SiliconFlow（sk-bmh…voem，api.siliconflow.cn）。**需用户给当前有效 key**。
-- **TTS**：ASR key 实测**未获授** seed-tts-2.0（SSE code 45000030 requested resource not granted，
-  服务端映射 resource volc.seedtts.default）。**需用户在火山控制台给该账号开通语音合成 2.0，或给已开通的 TTS key**；
+- **TTS**：用户确认 key 通用（TTS+STT，STT 流式+文件）。资源号×音色 6 组合矩阵实测**全部 45000030 not granted**
+  （seed-tts-2.0 / volc.seedtts.default / volc.service.tts.default × uranus/moon 音色）——key 通用但**资源按账号单独开通**，
+  该账号服务端未开通任何语音合成资源。**需用户在火山控制台开通语音合成（或告知控制台里已开通的确切资源名）**；
   开通后用现有 ASR key 重试即可（协议已核：pet/tts/doubao.py SSE unidirectional，PCM 可直供 waveOut）。
+  **替代出声路径已就绪**：本地 GPT-SoVITS v5（9880，鸣潮音色，听感已验收）可作阶段 3 验证出声，云 TTS 待授权后接。
