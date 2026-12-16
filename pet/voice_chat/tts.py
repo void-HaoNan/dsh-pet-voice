@@ -1,0 +1,190 @@
+# -*- coding: utf-8 -*-
+"""TTS provider：本地 GPT-SoVITS（HTTP 流式）+ 豆包云 2.0（SSE 流式），产 PCM16 直供播放。
+
+本地（优先，显卡充足时）：GPT-SoVITS api_v2 `streaming_mode=true` → chunked audio/wav，
+首 44 字节标准 WAV 头（采样率从头解析，v2 权重实测 32000Hz），其后裸 PCM16（2026-12-17 探针实测）。
+云（兜底/显卡不足）：豆包 TTS 2.0 SSE unidirectional，resource seed-tts-2.0，
+audio_params.format=pcm 逐片 base64（协议照 pet/tts/doubao.py 2026-10-13 实测）。
+资源按账号开通：未获授返回 45000030（2026-12-17 矩阵实测），availability 如实报。
+
+顶层只 import stdlib；不可用抛 TtsUnavailable(code)，不静默出空音频（同 pet/tts 红线）。
+"""
+from __future__ import annotations
+
+import base64
+import json
+import struct
+import urllib.error
+import urllib.request
+import uuid
+from dataclasses import dataclass
+
+
+class TtsUnavailable(RuntimeError):
+    """TTS 不可用（服务离线/未授权/合成失败），消息附原因。"""
+
+
+@dataclass(frozen=True)
+class StreamFormat:
+    sample_rate: int
+    channels: int = 1
+    bits: int = 16
+
+
+def parse_wav_header(header: bytes) -> StreamFormat:
+    """解析 44 字节标准 WAV 头（PCM）。格式不对抛 ValueError。"""
+    if len(header) < 44 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+        raise ValueError("不是 RIFF/WAVE 头")
+    audio_format, channels, rate, _byterate, _align, bits = struct.unpack("<HHIIHH", header[20:36])
+    if audio_format != 1:
+        raise ValueError(f"非 PCM 格式: {audio_format}")
+    return StreamFormat(sample_rate=rate, channels=channels, bits=bits)
+
+
+class TtsStream:
+    """一次流式合成：format 先就绪，迭代产 PCM16 块。"""
+
+    def __init__(self, fmt: StreamFormat, chunks):
+        self.format = fmt
+        self._chunks = chunks
+
+    def __iter__(self):
+        return iter(self._chunks)
+
+
+class GptSovitsLocalTts:
+    """本地 GPT-SoVITS api_v2 流式（外部服务，桌宠只是 HTTP 客户端）。"""
+
+    name = "GPT-SoVITS（本地）"
+
+    def __init__(self, *, url: str = "http://127.0.0.1:9880",
+                 ref_audio: str = "", prompt_text: str = "",
+                 text_lang: str = "zh", prompt_lang: str = "zh",
+                 speed_factor: float = 1.0, timeout: float = 120.0):
+        self._url = url.rstrip("/")
+        self._ref_audio = ref_audio
+        self._prompt_text = prompt_text
+        self._text_lang = text_lang
+        self._prompt_lang = prompt_lang
+        self._speed = speed_factor
+        self._timeout = timeout
+
+    def availability(self) -> str:
+        if not self._ref_audio:
+            return "no_ref_audio"
+        return "ok"
+
+    def open_stream(self, text: str, plan: dict | None = None) -> TtsStream:
+        plan = plan or {}
+        payload = {
+            "text": text,
+            "text_lang": plan.get("text_lang", self._text_lang),
+            "ref_audio_path": plan.get("ref_audio", self._ref_audio),
+            "prompt_text": plan.get("prompt_text", self._prompt_text),
+            "prompt_lang": plan.get("prompt_lang", self._prompt_lang),
+            "media_type": "wav",
+            "streaming_mode": True,
+            "speed_factor": plan.get("speed_factor", self._speed),
+            "text_split_method": "cut3",
+            "batch_size": 1,
+            "parallel_infer": True,
+            "split_bucket": True,
+            "fragment_interval": 0.3,
+        }
+        req = urllib.request.Request(
+            self._url + "/tts",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            resp = urllib.request.urlopen(req, timeout=self._timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            raise TtsUnavailable(f"GPT-SoVITS 连接失败：{exc}") from exc
+        header = resp.read(44)
+        try:
+            fmt = parse_wav_header(header)
+        except ValueError as exc:
+            resp.close()
+            raise TtsUnavailable(f"GPT-SoVITS 响应非 WAV：{exc}") from exc
+
+        def _chunks():
+            try:
+                while True:
+                    buf = resp.read(65536)
+                    if not buf:
+                        break
+                    yield buf
+            finally:
+                resp.close()
+
+        return TtsStream(fmt, _chunks())
+
+
+class DoubaoCloudTts:
+    """豆包云 TTS 2.0 SSE 流式（resource seed-tts-2.0，PCM 直供）。"""
+
+    name = "豆包语音 2.0（云）"
+    ENDPOINT = "https://openspeech.bytedance.com/api/v3/tts/unidirectional/sse"
+    RESOURCE = "seed-tts-2.0"
+
+    def __init__(self, api_key: str, *, speaker: str = "zh_female_vv_uranus_bigtts",
+                 sample_rate: int = 24000, timeout: float = 60.0):
+        self._api_key = str(api_key or "").strip()
+        self._speaker = speaker
+        self._rate = sample_rate
+        self._timeout = timeout
+
+    def availability(self) -> str:
+        return "ok" if self._api_key else "no_key"
+
+    def open_stream(self, text: str, plan: dict | None = None) -> TtsStream:
+        if not self._api_key:
+            raise TtsUnavailable("no_key: 豆包 API Key 未配置")
+        plan = plan or {}
+        rate = int(plan.get("sample_rate", self._rate))
+        body = {
+            "user": {"uid": "dsh-pet-voice"},
+            "req_params": {
+                "text": text,
+                "speaker": plan.get("speaker", self._speaker),
+                "audio_params": {"format": "pcm", "sample_rate": rate},
+            },
+        }
+        req = urllib.request.Request(
+            self.ENDPOINT,
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Api-Key": self._api_key,
+                "X-Api-Resource-Id": self.RESOURCE,
+                "X-Api-Request-Id": str(uuid.uuid4()),
+            },
+        )
+        try:
+            resp = urllib.request.urlopen(req, timeout=self._timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            raise TtsUnavailable(f"豆包 TTS 连接失败：{exc}") from exc
+
+        def _chunks():
+            try:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        evt = json.loads(line[5:])
+                    except json.JSONDecodeError:
+                        continue
+                    code = evt.get("code")
+                    if code not in (0, 20000000, None):
+                        raise TtsUnavailable(
+                            f"豆包 TTS code={code}: {str(evt.get('message'))[:160]}")
+                    data = evt.get("data")
+                    if data:
+                        yield base64.b64decode(data)
+                    if evt.get("event") == "TaskFinished":
+                        break
+            finally:
+                resp.close()
+
+        return TtsStream(StreamFormat(sample_rate=rate), _chunks())
