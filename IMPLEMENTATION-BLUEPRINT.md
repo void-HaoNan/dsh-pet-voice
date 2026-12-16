@@ -1,0 +1,269 @@
+# 实现蓝图：dsh-pet-indesktop 轻量化·超低延迟实时语音聊天（含打包）
+
+> 细节级实施编排。所有文件/类/方法/行号取自 v4.4.0 实测测绘。围绕核心需求：
+> **轻量正常安装 + 超低延迟实时语音 + 气泡显示回复 + 中文 + 设置可换模型/参考/语言 + 可打包成应用**。
+> 配套交接见 `HANDOFF-PROMPT.md`。本蓝图确认后再动代码。
+
+---
+
+## 0. 架构总纲（不可违背）
+
+- **低延迟 ≠ 臃肿**：延迟来自「抢跑编排」（轻量代码），不来自捆重引擎。**桌宠进程/安装包不含 torch/模型**。
+- **重推理外置**：ASR/TTS = 可插拔 provider，本地服务与云端**两者都必须具备**，桌宠只当客户端。
+- **优先级（用户定稿，务必照此实现，勿写反）**：**总原则本地优先、云端兜底**。
+  - **ASR**：本地优先（Qwen3-ASR / faster-whisper 两个本地后端，设置可切换），豆包云 ASR 兜底。
+  - **TTS**：**先做显卡性能判定**——性能充足→优先本地 **GPT-SoVITS v5（nvidia50 专版）**；不足→豆包云 TTS。两条路常驻可切。
+  - **性能判定前置**：首次启用语音时检测 GPU/显存（`nvidia-smi` 或 WMI Win32_VideoController）：
+    NVIDIA 且显存 ≥6GB → 推荐本地 GPT-SoVITS（50 系自动选 nvidia50 包），给安装链接+指引文档 `GPT-SOVITS-安装指引.md`；
+    显存不足/无 N 卡 → 默认豆包云。判定结果与推荐写进设置页提示，用户可手动覆盖。
+- **麦克风/播放走 ctypes winmm**（waveIn/waveOut，纯 stdlib，零新依赖、零体积增量，与仓内 `sound_winmm.py` 对称）。
+- **许可证**：桌宠 MIT；参考 Amadeus（AGPL）的**机制思路重写**，不照搬代码。
+- **另起播放通道**：不复用 `VoiceChimeService`（它是整文件+深度1队列+免打扰闸，为报时设计，实时对话会被顶掉）。
+
+## 1. 进程/线程模型与全链路数据流
+
+```
+[GUI 线程]  AppShell ──持有──> VoiceChatService（非 QObject，仿 VoiceChimeService）
+                 │  状态机 idle/listening/thinking/speaking + generation 令牌
+                 │
+   ┌─────────────┴──────────────────────────────────────────────┐
+   │ 采集线程 mic.py: waveIn 16k/mono/PCM16/100ms 帧 → 环形缓冲+预录 │
+   │   └→ 能量端点(RMS+ms) ─短静音→ 推测转写提交 ─确定端点→ 复用/正式 │
+   │        └→ ASR provider（豆包云 WS 流式 / 外部本地 HTTP）         │
+   │             └→ 文本（partial/final）                            │
+   │   ┌──────────────────────────────────────────────────────────┐│
+   │   │ LLM 抢跑：ChatService.send(messages,config)（QThread worker）││
+   │   │   delta 信号(GUI线程) → 攒 buffer → split_sentences 凑句     ││
+   │   │      ├→ 气泡逐句刷新 show_bubble                            ││
+   │   │      └→ TTS provider 分句合成（豆包云流式/外部GPT-SoVITS）    ││
+   │   │           └→ PCM16 → player.py waveOut write 边收边播        ││
+   │   └──────────────────────────────────────────────────────────┘│
+   │ 打断：麦能量超阈(播放中) → generation+1 → ChatService.stop +      │
+   │       TTS 取消 + player.reset + 清气泡队列                       │
+   └────────────────────────────────────────────────────────────────┘
+```
+
+- **线程纪律**：采集/ASR/TTS 合成在后台线程；Qt 信号回调保证 GUI 线程（ChatService 全 QueuedConnection）；
+  player 的 waveOut write 非阻塞可在 GUI 线程或专用线程；气泡只在 GUI 线程刷。
+- **generation 令牌**：每次新回合 +1，所有异步回调校验令牌，过期即丢弃（打断干净，不串话）。
+
+## 2. 新增文件（全部在新目录 `pet/voice_chat/`，避开行数预算）
+
+| 文件 | 职责 | 关键约束 |
+|---|---|---|
+| `__init__.py` | 包标记 | 顶层轻 import |
+| `hwprobe.py` | 性能判定（GPU/显存→默认后端+推荐安装） | nvidia-smi/WMI；纯逻辑可单测；见 §4.5 |
+| `mic.py` | ctypes waveIn 采集 | 纯 stdlib；16k/mono/PCM16/100ms；环形缓冲+预录防吞字；设备可选 |
+| `endpoint.py` | 能量端点 + 推测转写状态机 | 纯逻辑可单测；RMS 阈值+短静音/确定静音双档 |
+| `asr.py` | ASR provider：本地 Qwen3/faster-whisper（优先·可切）+ 豆包云（兜底） | 不可用抛 `AsrUnavailable(code)`；顶层不 import 重依赖 |
+| `tts.py` | TTS provider：本地 GPT-SoVITS v5（显卡充足优先）+ 豆包云（兜底） | 产 PCM16；分句流式；顶层轻 import |
+| `player.py` | waveOut 流式播放 + 打断 | 复用 `sound_winmm.WinmmApi`（open/write/reset）；独立通道 |
+| `service.py` | `VoiceChatService` 编排器 | **非 QObject**，AppShell 持引用；状态机+generation；拆句复用 `chat_reply_voice.split_sentences` |
+| `settings_page.py` | `VoiceChatSettingsPage(QWidget)` + `apply_to_config()` | 仿 `voice/chime_settings.py`；独立模块 |
+
+## 3. 逐环节实现细节
+
+### 3.1 麦克风 `mic.py`
+- ctypes 调 winmm `waveInOpen/WaveInAddBuffer/waveInStart/waveInStop/waveInClose`（对称 `sound_winmm.py:362 WinmmApi` 的 waveOut）。
+- 格式 `WAVEFORMATEX`：16000Hz/单声道/16bit；缓冲 100ms（1600 样本×2 字节=3200B），多缓冲轮转。
+- 回调/线程把 PCM 帧推入环形缓冲；保留最近 ~400ms 预录（防吞字首）。
+- `start(device_id=None)/stop()/read_frames()`；设备枚举 `waveInGetNumDevs/waveInGetDevCaps`。
+- **零新依赖**（ctypes stdlib），不碰三端构建脚本。
+
+### 3.2 端点 + 推测转写 `endpoint.py`（取 Amadeus `_SpeculativeTranscription` 思路）
+- 能量端点：帧 RMS > `ASR_ENERGY_END_RMS` 判有声；连续静音 ≥ `短静音ms`（如 300）→ **probable end**；
+  ≥ `确定静音ms`（如 700）→ **definite end**。说话恢复 → invalidate 推测。
+- 推测转写：probable end 即把已捕获音频提交 ASR（后台）；definite end 时若推测有效且音频不短于推测 → 复用文本（端点后等待≈0）；
+  否则正式转写。防御：上次推测在跑不排队；最终音频更短则放弃。
+- **云流式 ASR 适配**：豆包 WS 自身回 `utterances[].definite`，probable end 用本地能量判，definite 用服务端 definite 或本地确定静音二者先到。
+- 参数进 config（`voice_chat_endpoint_short_ms`/`_long_ms`/`_rms`）。
+
+### 3.3 ASR provider `asr.py`（本地优先，双本地引擎可切，云兜底）
+- 抽象 `AsrProvider`：`start()/feed(pcm)/stop()`，回调 `on_partial(text)/on_final(text)`；`availability()`。
+- **本地（优先，两个后端设置可切）**：
+  - **Qwen3-ASR**：Amadeus 同款，中文好+CUDA Graphs 低延迟；外部本地服务，URL 进 config。
+  - **faster-whisper**：复用 `%LOCALAPPDATA%\AIVideoStudio\cache\models` 的 large-v3-turbo（零重下）；外部本地服务。
+  - 本地设 language=zh；整段或流式按服务端；推测转写（§3.2）对本地整段 ASR 收益最大。
+- **豆包云（兜底）**：WS `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel`，头 `X-Api-Key`+`X-Api-Resource-Id: volc.seedasr.sauc.duration`；
+  4字节头+4字节长+payload，请求帧 JSON+gzip，音频帧裸 PCM 16k/16bit/mono 100ms；`utterances[].definite` 断句，`end_window_size=800`。
+  协议照用户 `D:\PYMSS-RVC\douyin-live\asr_doubao_stream.py`/`asr_stream.py`（实测可用）。**按时长计费：没人说话关会话**。
+  密钥走 `tts_secrets`（secret_ref `voice_chat/doubao_key`），不进 config。WS 客户端用 `websockets`（需登记依赖）或 stdlib 自实现。
+- 默认后端按性能判定（§0）：有可用本地→本地，否则豆包云；用户设置可覆盖。
+
+### 3.4 LLM 抢跑（接现有 ChatService）
+- 照 `quick_chat.py:379 _send` 链：`SessionStore.append_message(user)` → `config=settings.active_config`+`resolve_api_key` →
+  `PromptBuilder.build_messages(...)` → **先落 `_active_request_id` 再 `service.send(messages,config)`**（started 同步 emit，顺序错则回调全丢）。
+- 订 `delta`：攒 buffer，`split_sentences`（`chat_reply_voice.py:151`，MAX_SENTENCE_CHARS=80）凑够一句 → 切 TTS + 刷气泡。
+  **不用 ChatReplyReader**（它只在 finished 工作，整段才念，延迟不可接受）。
+- 推测 LLM：probable end 拿到推测文本即可抢跑 send；definite 确认后若文本变了则 stop 重发（generation 校验）。
+- 打断：`ChatService.stop()`（内部 cancel.set+resp.close）。
+
+### 3.5 TTS provider `tts.py`（分句流式，产 PCM16；显卡充足优先本地 v5）
+- 抽象 `TtsProvider`：`synth_stream(text, plan) -> Iterator[pcm16]`（流式）+ `availability()`；不可用抛 `TtsUnavailable(code)`。
+- **本地 GPT-SoVITS v5（显卡充足时优先）**：HTTP 流式连用户另装的 **v5 nvidia50 整合包** `api_v2.py` 服务（默认 9880，参考 Amadeus `tts/gpt_sovits_sidecar.py`），
+  参数 `text/ref_audio/ref_text/text_lang/prompt_lang`；返回 wav/pcm → 转 PCM16（注意 v5 原生 48kHz，按服务端采样率开 waveOut）。
+  **模型/参考音频/参考文本/语言全在设置页配**；安装见 `GPT-SOVITS-安装指引.md`（50 系必须 nvidia50 包）。
+- **豆包云（显卡不足时默认/兜底）**：HTTP SSE，`audio_params.format=pcm`（PCM16 直供 waveOut），逐片 yield；音色/语速进 config。
+  参考仓内 `pet/tts/doubao.py:_fetch`（urllib+base64+SSE 拼）范式。密钥走 tts_secrets。
+- 默认后端按性能判定（§0）：GPU 充足→本地 v5，否则豆包云；用户设置可覆盖。
+- 分句调度：第一句立即合成+播，后续句排队流水线（合成下一句同时播当前句），句间无缝。首句缓存可选。
+
+### 3.6 播放 `player.py`（winmm waveOut 流式）
+- 复用 `sound_winmm.py:362 WinmmApi`：`open(channels=1, sample_rate=<服务端率>, bits=16)` → 循环 `write(handle, pcm)`（非阻塞~0.2ms）→
+  `pending_count/reap` 回收 → 打断 `reset(handle)`（立即截断）。音量 `scale_pcm16`/`set_volume`。
+- 独立通道，不碰 VoiceChimeService/QMediaPlayer。输出设备可选（waveOut 设备枚举；默认跟随系统）。
+- 若服务端给 mp3（豆包默认 mp3）→ 指定 format=pcm 避免解码；外部 GPT-SoVITS 给 wav → `read_pcm16` 解。
+
+### 3.7 气泡（显示回复）
+- 服务层调宿主门面 `show_bubble(text, duration_ms, sticky=...)`（`window.py:3784` / `overlay_shell.py:2689` / `sprite_bubble.py`），返回是否上屏。
+- **逐句刷新**：每凑一句更新气泡文本（sticky=True 防自动隐藏，回合结束 dismiss）。
+  ⚠️ `_interactive_active`（带按钮审批气泡）期间无按钮 show_text 被静默丢弃——流式刷新需避开或检测。
+- 文本度量走 `speech_bubble_text.py`（normalize/paginate），别自算。不可见/抑制时按 chime `_bubble` 范式降级系统通知。
+
+### 3.8 打断 barge-in（全链路）
+- 播放中麦能量超阈（AEC 简化：能量阈+尾 guard）→ generation+1 → `ChatService.stop()` + TTS 取消 + `player.reset()` + 清气泡/合成队列 → 转 listening。
+- 真 AEC 可选二期；一期用能量阈+播放尾 guard 防回声误触（参考 Amadeus echo_guard 思路）。
+
+### 3.9 编排器 `service.py`
+- `VoiceChatService`（非 QObject，AppShell 持引用，无主 QTimer）：状态机 idle/listening/thinking/speaking；
+  组装 mic→endpoint→asr→ChatService→tts→player→bubble；generation 令牌贯穿；`start()/stop()/toggle()/apply_config()`。
+- 拆句复用 `chat_reply_voice.split_sentences/clean_for_speech`。
+
+## 4. 低延迟时序与参数（目标账）
+
+| 环节 | 目标 | 手段 |
+|---|---|---|
+| 端点判定 | 毫秒级 | 能量 RMS+短静音 300ms |
+| 转写 | 端点后等待≈0 | 推测转写抢跑+复用 |
+| LLM 首字 | 抢跑 | probable end 即 send；delta 流式 |
+| TTS 首包 | ~1.5s（本地）/云流式 | 分句第一句立即合成；CUDA Graphs（外部服务侧）|
+| 播放起播 | 首句到即播 | waveOut 边收边写 |
+| 打断 | 立即 | reset+stop+generation |
+
+参数全进 config 可调；云路径零本地模型即低延迟。
+
+## 4.5 性能判定（前置，决定默认后端 + 推荐安装）
+- 新增 `pet/voice_chat/hwprobe.py`（纯逻辑+ subprocess/WMI，可单测）：
+  - 取 GPU：`nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader`（`shutil.which` 解析，别写死路径）；
+    无 nvidia-smi 退 WMI `Win32_VideoController`（ctypes/comtypes 或 subprocess powershell）。
+  - 判据：NVIDIA 且显存 ≥6GB → `local_recommended=True`；50 系（名字含 RTX 50 / Blackwell / sm_120）→ `nvidia50=True`。
+  - 输出 `{gpu_name, vram_mb, local_recommended, nvidia50, driver}`。
+- 首次启用语音时跑一次，结果缓存进 config（`voice_chat_hw_*`）；设置页据此显示推荐：
+  - `local_recommended` → 提示「检测到 <GPU>，推荐本地 GPT-SoVITS v5」+ 打开 `GPT-SOVITS-安装指引.md` / 下载链接
+    （50 系给 nvidia50 包链接）；TTS 默认本地、ASR 默认本地。
+  - 否则 → 提示「显卡不足，默认豆包云」；TTS/ASR 默认豆包云。
+  - 用户可手动覆盖默认后端（设置切换）。
+- 本机实测基线：RTX 5060 Laptop 8GB → local_recommended=True、nvidia50=True → 推荐 v5 nvidia50（10.6GB）。
+
+## 5. 配置键 + 设置页
+
+### 5.1 新增 config 键（前缀 `voice_chat_*`，**手工登记三处+测试快照**，文档「自动收编」是假的）
+`voice_chat_enabled`(False) / `_asr_backend`(qwen3|whisper|doubao_cloud) / `_asr_url` / `_asr_language` /
+`_tts_backend`(gpt_sovits|doubao_cloud) / `_tts_url` / `_tts_model_gpt` / `_tts_model_sovits` /
+`_tts_ref_audio` / `_tts_ref_text` / `_tts_language` / `_tts_voice`(豆包音色) /
+`_input_device` / `_output_device` / `_interrupt_enabled` / `_bubble_enabled` /
+`_endpoint_short_ms` / `_endpoint_long_ms` / `_endpoint_rms` / `hotkey_voice_chat`。
+- 登记：`config.py:_initial_data`（~1327 后）+ `reload` 白名单（1499-1665）+（需兜底）`set` 归一集合（2234-2303）+`_normalize_pet_settings`。
+- **测试快照同步**：`tests/test_config_schema.py::RELOAD_WHITELIST_SNAPSHOT`（计数注释 162→新值）+ `DEFAULTS_SNAPSHOT`。
+- 云密钥不进 config：`TtsField(kind="secret", secret_ref="voice_chat/doubao_key")` → `tts_secrets`（keyring，service `dsh-pet-standalone`）。
+
+### 5.2 设置页 `settings_page.py`（挂进现有「语音」域，零准入负担）
+- `VoiceChatSettingsPage(QWidget)`+`apply_to_config()`，仿 `voice/chime_settings.py:73`。
+- 控件用 `settings_widgets`：ToggleSwitch（启用/打断/气泡）、ModernSelect（ASR/TTS 后端、语言、设备）、
+  text（URL/模型路径/参考文本）、multiline（参考文本）、secret（云密钥）、BrowserSpinBox（端点参数）。
+- TTS provider fields 可复用 `_build_field_widget` 自动生成。
+- 装配三段式：构造期造页对象 → `_rebuild_domain_navigation`「语音」域 claim 行+`SettingsSection("语音对话",rows)` →
+  `_write_config` 带 `is_active("voice_chat")` 闸调 `apply_to_config()`。
+- ⚠️ **`modern_settings_dialog.py` 正好 2722 行=预算 2722**：新页一律独立模块，对话框只留接线，涨行同步校准 `tests/test_architecture.py:310`（带日期注释）。
+
+## 6. 中文 + 可替换模型/参考/语言
+- 豆包云：天然中文，设置选音色。
+- 外部 GPT-SoVITS：v2Pro/v2/v3 多语言；中文=换中文参考音频+参考文本+`_tts_language=zh`（引擎支持，改参数不改引擎）。
+- 设置页可换：GPT/SoVITS 权重路径、参考音频、参考文本、语言、ASR/TTS 后端、云密钥。换模型不动桌宠代码。
+- 中文参考音频/模型需用户提供（Amadeus 自带日语 Kurisu；用户旧中文 v2 模型曾在 `D:\Users\21903\Documents\GPT SoVITS-RCV 语音模型`，需核实）。
+
+## 7. 功能模块/热键/菜单接入
+- **功能 id**：`features.py::FEATURES` 加 `FeatureSpec(id="voice_chat", category=CATEGORY_VOICE, menu_action_ids=("voice_chat_toggle",), config_keys=(全部 voice_chat_*), requires=("chat",), optional_deps=("voice",), needs_network=True, needs_paid=True, batch=BATCH_THIRD, ...)`。
+  **不动 MIGRATION_BASELINE**（新模块老用户默认关，功能页可开）。功能页卡片自动出现。
+- **三层门控**：菜单 `registry.available_ids`（feature 投影）/ 设置页 `is_active` 双处 / 执行层 `_voice_chat_wanted` 早退。
+- **热键**：`hotkeys.py:ACTIONS["voice_chat_toggle"]="hotkey_voice_chat"`+`ACTION_LABELS`；`app.py:_apply_global_hotkeys` callbacks 加一条并按 is_active 剔除；设置行自动出现（settings_hotkeys 遍历 ACTIONS）。
+- **右键菜单**：`registry.py` `_flag_toggle_spec("voice_chat_enabled","关闭语音对话","启用语音对话","chat","on_toggle_voice_chat")`+`_specs` 登记+`ACTION_LABELS/ICONS`；
+  `menu_templates/modern-default-v1.json` 加节点（visible:false, section:tools）；宿主回调两处：`app.py:_wire_window` `win.on_toggle_voice_chat` + `sprite_menu_facade.py` 同名 property。
+
+## 8. 现有文件改动清单（精确到点）
+- `config.py`：_initial_data + reload 白名单 + set 归一集合 + _normalize（§5.1）。
+- `features.py`：FEATURES 加 voice_chat（不动 MIGRATION_BASELINE）。
+- `app.py`：AppShell.__init__ 声明+条件创建；新增 `_voice_chat_wanted/_ensure/_sync/toggle_voice_chat_mode/_hotkey_voice_chat`；
+  `start()`(2750 后)+**`_apply_external_config_change()`(2129 后)** 各加 `_sync_voice_chat_service()`（**漏后者=死开关事故**）；
+  `_on_about_to_quit`(3252 旁) stop+置 None；`_wire_window`(638 旁) on_toggle_voice_chat；`_apply_global_hotkeys` bindings/callbacks。
+- `hotkeys.py`：ACTIONS+ACTION_LABELS 各 1 行。
+- `context_menus/registry.py`：ACTION_LABELS/ICONS+_build_voice_chat_toggle+_specs。
+- `menu_templates/modern-default-v1.json`：加节点。
+- `sprite_menu_facade.py`：on_toggle_voice_chat property。
+- `modern_settings_dialog.py`：构造页对象+语音域装配+_write_config（只接线，校准行数预算）。
+- `requirements.txt`：仅当引入新包（如 websockets）；同步复查 build_onedir.ps1 排除清单+slim_bundle 三表+test_runtime_dependencies。
+
+## 9. 打包成应用（轻量化）
+- **入口**：`packaging/pet_entry.py`（冻结包真 __main__）；构建 `scripts/build_onedir.ps1`（无 .spec，参数内联，**onedir**）。
+- **不捆重模型**：ASR/TTS 走云 HTTP/WS + 外部本地 URL；torch/transformers 已在 `--exclude-module`。麦克风/播放 ctypes 零依赖。
+- **新依赖五处同步**：requirements.txt + build_onedir.ps1（--collect-all/--hidden-import）+ verify 门 + slim_bundle.py 三表（REMOVAL/FORBIDDEN/REQUIRED）+ test_runtime_dependencies。
+  waveOut 必需 DLL 已在 REQUIRED_GLOBS；若新播放器需 avformat/avutil 自行加。
+- **构建门顺序**：verify_bundle_tts → bridge 零依赖 → frameseq/presentmon/rapidocr 校验 → PyInstaller（PATH 剔 conda/MiKTeX）→ fix_bridge → Qt 补拷+冲突自检 → slim_bundle → check_bundle_encoding → smoke(90s)。
+- **安装包**：`packaging/dsh-pet.iss`（Inno Setup 6，整目录拷贝）；**MyAppVersion 当前 4.3.0 落后，发版同步**。便携版 build 末尾打 zip。
+- **体积**：现 onedir 256MB / portable 146.5MB / WebM ~124MB；加语音（ctypes+云客户端）边际极小，重模型外置不随包。
+- 外部 GPT-SoVITS/ASR 服务独立分发（用户另装），桌宠设置填 URL。
+
+## 10. 测试与守卫（必须同步才全绿）
+- `test_config_schema.py`：RELOAD_WHITELIST_SNAPSHOT（计数）+DEFAULTS_SNAPSHOT。
+- `test_architecture.py`：MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET（涨行校准+日期）；tts provider 顶层轻 import；settings 顶层禁 chat import。
+- `test_feature_modules_gating.py`：voice_chat「不出现/不启动/不写回」三例。
+- `test_runtime_dependencies.py`：新依赖须 requirements 声明。
+- **交付证据纪律**（AGENTS.md）：每改动交付「修改文件说明/性能分析(实测数字)/实机运行记录」三份，写 `docs/PR-REPORT-<主题>-<日期>.md` 登记 `docs/INDEX.md`。
+- **设置准入门**（docs/SETTINGS-CHANGE-GATES.md）：每个新键填 12 字段表（setting_id/domain_id/default/commit_policy/dependency/migration/recovery/disclosure_level…）。
+
+## 11. 分阶段实施 + 逐项验证表（用户确认门禁）
+
+| # | 阶段 | 验证方法/命令 | 通过标准 | 需用户 |
+|---|---|---|---|---|
+| 1 | 桌宠轻量基线 | .venv 装 PySide6 等(不装 torch)，`python -m pet` | 桌宠正常跑 | 目视 |
+| 2 | mic+endpoint+ASR | headless 脚本 waveIn 采集+能量端点+豆包云 ASR | 说中文→final 文本准确；端点后等待≈0 | 说 |
+| 3 | LLM 抢跑+TTS 流式+player | 接 ChatService delta 拆句+豆包云 TTS+waveOut | 首句低延迟出声 | 听 |
+| 4 | 打断 barge-in | 播放中插话 | 立即停转听 | 说 |
+| 5 | 气泡+UI+热键+菜单+功能开关 | GUI 操作 | 气泡显回复、一键停、热键/菜单/开关生效 | 目视/操作 |
+| 6 | 设置页+中文+换模型/参考/语言 | 设置页改配置 | 中文输出、换后端/模型/语言生效 | 操作 |
+| 7 | 外部 GPT-SoVITS 服务（可选本地） | 另装服务+桌宠连 URL | 本地中文流式低延迟 | 听 |
+| 8 | 打包 | build_onedir.ps1 + iss | 轻量安装包/便携版跑通全链路 | 安装实测 |
+
+每阶段做完用户实测确认才进下一项；性能给实测数字。
+
+## 12. 风险与坑（明文事故）
+1. **死开关**：漏 `_apply_external_config_change` 挂钩 → 独立设置进程保存后本次运行不生效。必挂。
+2. **复用 VoiceChimeService 做流式** → 被报时/台词顶掉、打断只能私有 API。另起 player。
+3. **信文档「config 自动收编 provider 键」** → 不存在，手工登记三处+快照。
+4. **设置对话框行数顶预算 2722** → 新页独立模块，涨行校准预算常量。
+5. **ChatService started 同步 emit** → 先落 request_id 再 send，否则回调全丢。
+6. **气泡 _interactive_active 丢弃无按钮 show_text** → 流式刷新避开审批态。
+7. **依赖扫描守卫** → 新 import 必须 requirements 声明+复查构建排除/slim 表。
+8. **代理卡 torch R2** → 桌宠本体不装 torch；外部服务侧用 uv export+pip 配方/SJTU 镜像。
+9. **shell 坑** → curl.exe、PYTHONUTF8、python -c 多语句写临时脚本、cmd 同行 %K% 不展开。
+
+## 13. 未来扩展：直播间弹幕接入（用户后续需求，架构现在预留）
+
+参考项目 **`D:\大肥鱼直播控制台`**（直播中台，与桌宠同一作者生态）。**本期不实现，但编排器要预留多输入源+仲裁，避免返工。**
+
+- **弹幕来源接口**（中台 hub，端口 **8897**，HTTP+WS）：
+  - WS `/ws`：弹幕/互动事件广播（弹幕/进场/关注/礼物/醒目留言，统一事件含 `source` 字段）。
+  - `data/events.jsonl`：采集独立进程（`bili_capture.py`/`douyin_capture.py`）写入，中台断点续读+补播 120s。
+  - `GET /context/live`：统一现场汇总（弹幕最近 180s≤8 条 + 主播最后一句 + 屏幕 + 电脑声音），去重（类型+昵称+正文 120s）、
+    相关性（模型判+规则兜底，不卡回复链路）、摘要 320 字、主播说话时弹幕降优先级。
+- **出声仲裁**（`speech_arbiter.py`，优先级高→低）：**观众弹幕 viewer(4) > 麦克风 mic(3) > 解说 commentary(2) > 主动 proactive(1.5) > 空闲 idle(1)**；
+  `claim(kind)->(ok,preempted)`/`release(kind)`，租约 120s 防崩占。桌宠语音编排器接入弹幕时**复用这套优先级**：弹幕回复抢占麦克风回复。
+- **编排器预留**：`service.py` 的输入源做成抽象（`MicSource` 本期；`DanmakuSource` 后续连 hub 8897 WS/`/context/live`），
+  统一进 `endpoint→ASR(弹幕跳过 ASR，文本直入)→LLM→TTS→player→bubble`；仲裁器决定哪路出声。
+  弹幕文本已是文字，**跳过 ASR/端点**直接进 LLM；麦克风走完整 ASR 链。
+- **配置预留**：`voice_chat_danmaku_enabled`(False) / `_danmaku_hub_url`(http://127.0.0.1:8897) / `_danmaku_priority`，本期可先登记默认关。
+- 中台 TTS 也走 GPT-SoVITS 9880、豆包 ASR（`asr_doubao_stream.py` 与桌宠同源），后端可共享。
+
+---
+
+**当前未改任何桌宠代码。** 本蓝图确认后从阶段 1 开始，逐项用户验收。弹幕接入为后续阶段，本期仅预留接口。

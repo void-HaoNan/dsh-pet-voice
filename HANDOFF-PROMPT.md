@@ -1,0 +1,165 @@
+# 交接提示词：给 dsh-pet-indesktop 桌宠接入「轻量化·超低延迟」实时语音聊天
+
+> 你是接手会话。下面是用户全部需求、**软件架构师视角定稿的轻量化架构**、已核实事实、环境约束与工作纪律。
+> 据此继续，不要重复已完成的调研。全程中文回复（代码/命令/路径/日志/API 字段保持原样）。
+
+---
+
+## 〇、架构总纲（用户以架构师视角定稿，最高优先级）
+
+**核心命题：低延迟 ≠ 臃肿。** 参考项目 Amadeus 延迟低靠的是「抢跑编排」（轻量代码），不是它庞大的本体；
+它体积大、启动慢、无法当打包应用——**只取它的延迟编排思路，绝不捆绑它的重本体**。
+
+**桌宠必须保持轻量**：像正常软件一样轻量安装使用（安装包≈现桌宠大小），**重模型（ASR/TTS）不进桌宠进程/安装包**。
+重推理做成**可插拔的云服务或外部本地组件**：
+
+```
+桌宠（轻量 PySide6 应用）
+├─ 壳/角色/气泡/设置/热键        （现有，轻改）
+├─ 性能判定 hwprobe（前置）       检 GPU/显存 → 定默认后端 + 推荐安装
+├─ 语音编排器（新增·纯逻辑轻量）  麦→能量/推测端点→ASR→推测LLM→分句流式TTS→播放+气泡+打断
+├─ ASR provider（本地优先·双本地引擎可切·云兜底）
+│   ├─ 本地 Qwen3-ASR / faster-whisper（外部服务·优先·设置可切）
+│   └─ 豆包云 ASR（流式 WS·兜底·零本地模型）
+├─ TTS provider（删桌宠旧 TTS 换我们的·显卡充足优先本地）
+│   ├─ 本地 GPT-SoVITS v5 nvidia50（外部服务·显卡充足优先·桌宠 HTTP 流式连它）
+│   └─ 豆包云 TTS（流式·显卡不足默认/兜底·零本地模型）
+└─ LLM：复用桌宠 ChatService（DeepSeek 云，已轻量）
+```
+
+- **优先级（用户定稿，勿写反）**：总原则**本地优先、云端兜底，两者都必须具备**。
+  ASR 本地优先（Qwen3-ASR/faster-whisper 可切）+豆包云兜底；TTS **先性能判定**——显卡充足→本地 GPT-SoVITS v5 优先，不足→豆包云。
+- **性能判定前置**：`hwprobe` 检 GPU/显存（nvidia-smi/WMI），NVIDIA 且显存≥6GB→推荐本地 GPT-SoVITS（50 系选 nvidia50 包），
+  给安装链接+指引 `GPT-SOVITS-安装指引.md`；不足→默认豆包云。用户可手动覆盖。本机 RTX 5060 8GB→推荐 v5 nvidia50（10.6GB）。
+- **GPT-SoVITS 版本（用户选定）**：**v5 nvidia50 专版** `GPT-SoVITS-v5-20261005nvidia50x0.7z`（50 系必须 nvidia50 包，普通包不支持 sm_120）；
+  下载 HF `lj1995/GPT-SoVITS-windows-package` + 国内语雀网盘镜像；启动 `api_v2.py`（流式，默认 9880）。安装方式＝**给链接+文档指引用户自装**，不自动装。
+- **进程边界**：桌宠进程只做采集/编排/播放/UI；ASR/TTS 推理在云端 API 或外部本地服务进程。
+- **低延迟来源**（取 Amadeus 思路、写成桌宠里的轻量代码）：推测端点+推测转写+推测 LLM 抢跑、分句流式播放、
+  能量端点、AEC/打断。云 ASR/TTS 本身流式低延迟；本地 GPT-SoVITS 外部服务用 CUDA Graphs。
+- **GPT-SoVITS 是外部组件**：独立服务进程（参考 Amadeus `tts/gpt_sovits_sidecar.py` / `api_v2.py:9880`），
+  桌宠只是 HTTP 流式客户端；模型/参考音频/参考文本/语言在设置页配，换模型不动桌宠。
+- **删旧 TTS**：用我们的 TTS provider 抽象（豆包云/外部 GPT-SoVITS）取代桌宠旧 provider 系统；
+  报时(voice_chime)/自言自语(self_talk)若依赖旧 TTS，一并路由到新抽象或按需停用，别删了报错。
+
+## 一、用户的全部需求（逐条都要满足）
+
+1. **目标桌宠**：`MerZlin/dsh-pet-indesktop` **v4.4.0**（蓝色大肥鱼，PySide6，MIT）。**已克隆**到
+   `D:\Users\21903\Documents\dsh-pet-indesktop`（detached HEAD 在 tag 提交 `59c8bda`）。
+   桌宠本身就是壳和角色——**不要新建「桌宠壳」、不要另选角色形态**（用户明确纠正过此误解）。桌宠组件清晰轻量，可大幅修改。
+2. **实时语音聊天回复 + 超低交互延迟**：麦→ASR→LLM→TTS 实时对话，取 Amadeus 抢跑结构（思路，非代码）。
+3. **气泡显示 AI 回复**（`pet/speech_bubble.py`）。
+4. **支持中文**：Amadeus 设置只日/英是设置层限制，GPT-SoVITS 引擎本身支持中文等多语言；豆包云天然中文。
+5. **设置面板直接替换**：语音模型、参考音频/参考文本、语言；以及 ASR/TTS 后端选择（豆包云/本地外部）。
+6. **设置面板可扩展**：已核实能（见第四节）。
+7. **轻量化**（架构师追加）：桌宠不捆重模型，正常轻量安装；TTS 可选豆包云或本地外部 GPT-SoVITS，达到同样低延迟效果。
+8. **后续接入直播间弹幕**（未来阶段，本期仅预留接口）：参考 **`D:\大肥鱼直播控制台`**（直播中台 hub 端口 8897，WS `/ws` 广播弹幕、
+   `GET /context/live` 现场汇总、`data/events.jsonl`）；出声仲裁 `speech_arbiter.py` 优先级 **观众弹幕>麦克风>解说>主动>空闲**。
+   编排器输入源做成抽象（麦本期/弹幕后续），弹幕文本跳过 ASR 直入 LLM。详见蓝图 §13。
+
+## 二、两个项目（都已克隆，别重下）
+
+| 项目 | 位置 | 版本/许可 | 角色 |
+|---|---|---|---|
+| **目标桌宠** dsh-pet-indesktop | `D:\Users\21903\Documents\dsh-pet-indesktop` | v4.4.0 / **MIT** | 改造对象，保持轻量 |
+| **参考** Amadeus | `D:\Users\21903\Documents\Amadeus` | 0.18.0a1 / **AGPL-3.0** | 只取延迟编排思路，不捆本体 |
+
+- Amadeus 已装依赖（.venv，torch 2.7.0+cu128）+ 资产（Qwen3-ASR、GPT-SoVITS v3 权重等在 `Amadeus/assets/`）；
+  大件备份 `D:\Users\21903\Documents\_amadeus_keep`。**做本地外部 GPT-SoVITS/ASR 服务时这些模型可复用，别重下。**
+- **许可证红线**：桌宠 MIT、Amadeus AGPL。**参考机制思路重写进桌宠，不照搬 AGPL 代码**，桌宠保持 MIT。
+- 豆包协议现成参照：用户 `D:\PYMSS-RVC\douyin-live\asr_doubao_stream.py`/`asr_stream.py`（豆包流式 ASR 实测可用，
+  `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel`，`X-Api-Key`+`X-Api-Resource-Id: volc.seedasr.sauc.duration`，
+  音频 16k/16bit/mono 100ms 一包，`utterances[].definite` 断句，按时长计费没人说话要关会话）。桌宠已有 `pet/tts/doubao.py`。
+
+## 三、目标桌宠的集成缝（已核实，优先走这些缝）
+
+- **LLM**：`pet/chat/service.py` `ChatService`（QObject 信号 `started/delta/finished/error/stopped/activity`，
+  QThread worker，`cancel_response()` 可取消，`OpenAICompatibleProvider.stream()` SSE）。转写文本直接喂它。
+- **TTS provider**：`pet/tts/base.py` 声明式 provider（`id/label/fields`+`plan()/synth()`，`pet/tts/__init__.py` import 注册，
+  设置页/缓存键/降级链自动跟上；现有 edge/doubao/mimo/sapi）。**架构守卫测试**
+  `tests/test_architecture.py::test_tts_providers_keep_top_level_imports_light`：顶层禁 import Qt/重依赖（惰性到 synth）；
+  密钥 `kind="secret"`+`secret_ref` 进钥匙串绝不进 config.json；不可用抛 `TtsUnavailable(code)`。
+  **`synth()` 是整句合成到文件非流式——实时低延迟要另加流式播放路径。**
+- **功能模块开关**：`pet/features.py`+`feature_activation.py`（可勾选，未启用不显示不运行）。语音做成可关断模块。
+- **气泡/热键/右键**：`speech_bubble.py`、`hotkeys.py`、`context_menu.py`。
+- **缺口**：全仓无麦克风/ASR/实时语音（仅 `voice/self_talk.py` 注释提过 ASR）。
+
+## 四、设置面板可扩展（已核实，回答需求 6）
+
+- `pet/modern_settings_dialog.py:1802` `_add_page(label, icon_name, page)`：侧边栏+QStackedWidget，
+  现有页都这么加。**新增「语音对话」设置页**放：ASR/TTS 后端选择（豆包云/本地外部）、GPT-SoVITS 模型/参考音频/参考文本/语言、
+  云 API 密钥、麦克风/打断开关。
+- TTS provider `fields` 自动生成控件；新配置键在 `pet/config.py` 登记（defaults+normalize+reload 白名单）。
+- 结论：**能加新设置项**（新设置页 / provider fields 两条路都通）。
+
+## 五、要取走的低延迟编排（Amadeus 思路，已核实源码+实测；写成桌宠轻量代码）
+
+核心：**把转写/LLM/TTS 从串行改成「与静音窗口重叠」的抢跑结构**——省掉就退回几百毫秒。
+
+1. **两段式推测端点+推测转写（皇冠明珠）**：`Amadeus/asr/manager.py` `_SpeculativeTranscription`——
+   短静音（`ASR_SPECULATIVE_END_MS`）就 `submit()` 后台转写已捕获音频；说话恢复 `invalidate()`；确定端点 `consume(timeout=8)` 复用。
+   防御：最终音频比投机短则放弃；上次投机在跑不排队。命中日志 `[ASR-SPEC] hit … post-endpoint wait …ms`。
+2. **推测 LLM 抢跑**：`set_speculative_text_callback`，投机文本有效时提前起 LLM。
+3. **能量端点**：`ASR_ENERGY_END_MS`/`ASR_ENERGY_END_RMS` 毫秒级判停。
+4. **分句流式 TTS+首句缓存+连续播放**：`tts/utterance_scheduler.py`、`first_sentence_audio_cache.py`、`speech_onset.py`、`playback.py`。
+5. **AEC+全阶段打断**：`tts/aec_realtime.py`、`asr/barge_in_detector.py`、`asr/echo_guard.py`。
+6. **预热+闲置卸载**（本地外部服务才需要）：`ASR_IDLE_UNLOAD_SECONDS`/`ASR_RAM_UNLOAD_SECONDS`。
+7. **CUDA Graphs**（本地外部 GPT-SoVITS/Qwen3 服务侧）：热态推理极快。
+
+**实测账**：ASR 热态 190-280ms、TTS 首包 ~1.5s、投机命中端点后等待 ≈0ms。
+**云路径**：豆包流式 ASR/TTS 本身低延迟，抢跑编排照样适用；桌宠零本地模型即达低延迟。
+
+## 六、中文 + 可替换模型/参考/语言（需求 4、5）
+
+- 豆包云：天然中文，设置选音色即可。
+- 本地外部 GPT-SoVITS：v2Pro/v2/v3 支持中/日/英；中文=换中文参考音频+参考文本+输出语言设中文（引擎支持，改参数不改引擎）。
+  Amadeus 自带日语 Kurisu 参考；中文参考音频/模型需用户提供或配置（用户旧中文 v2 模型曾在
+  `D:\Users\21903\Documents\GPT SoVITS-RCV 语音模型`，需核实是否还在）。
+- 设置页可换：GPT/SoVITS 权重路径、参考音频、参考文本、语言、ASR/TTS 后端、云密钥。
+
+## 七、环境约束（已核实）
+
+- **GPU**：RTX 5060 **Laptop** 8GB（8151MiB，驱动 591.86），Blackwell **sm_120** → 本地外部服务必须 **cu128/torch≥2.7**。
+  云路径无此约束。
+- **Python**：系统 `python` 是 Store stub；用 `py -3.12`（3.12.10）或项目 .venv。
+- **安装配方（代理卡死 torch cu128 R2 源）**：`uv sync --locked` 必重下 3.1G 且卡。可行：
+  `uv export --extra <profile> --no-hashes --no-emit-project --format requirements-txt -o req.txt`
+  → `uv pip install -r req.txt --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match`
+  （torch 预装本地 wheel 则跳过）。跨盘 `UV_LINK_MODE=copy`。**桌宠本体依赖轻（PySide6 等），不需要 torch；torch 只在本地外部服务侧。**
+- **代理**：FlClashX `HTTPS_PROXY=http://127.0.0.1:7890`；HF 走代理或 hf-mirror.com；
+  npm `npm_config_registry=https://registry.npmmirror.com`+`ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`。
+- **模型缓存复用**：faster-whisper large-v3-turbo 在 `%LOCALAPPDATA%\AIVideoStudio\cache\models`（用 whisper 别重下）。
+- **shell 坑**：默认 PowerShell——裸 curl 是别名用 `curl.exe`；Python 中文先设 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`；
+  `python -c` 多语句写临时脚本；cmd 同行 `set K=` 后 `%K%` 不展开用完整路径。
+
+## 八、用户工作纪律（必须遵守）
+
+1. 全程中文回复与文档正文。
+2. 先方案后动手：大改先列方案等确认再改文件；不在旧仓库渐进修补。
+3. 逐项验证表+用户确认门禁：长链路拆表（方法/标准/状态），一次一项，**用户本人实测确认后才进下一项**（听/说/看只能用户判定）。
+4. 验证后才报完成：逐项给证据（文件/版本/时间戳/真实运行），区分仓库态/构建产物/已安装实例；没验明说。
+5. 版本号不带后缀（`v4.4.0` 不写 `v4.4.0（某版）`）。
+6. 技术细节自主决定（给单一推荐+实测依据，别连发选择题）；产品层目标/不可逆删除范围要确认。
+7. 长下载/构建实时报进度。
+
+## 九、建议分阶段（逐项用户验收）
+
+1. 桌宠建 .venv 装轻量依赖（PySide6 等，**不装 torch**）+ `python -m pet` 跑起来当基线。
+2. 语音编排器骨架 + 麦克风采集 + 能量/推测端点 + **豆包云 ASR provider**（流式），headless 验低延迟转写。
+3. 接 ChatService（LLM 抢跑）+ **豆包云 TTS provider**（分句流式）+ 打断，实测对话延迟（云路径，零本地模型）。
+4. 气泡显示回复 + 麦克风 UI/热键 + 干净状态机（**指示灯真实、一键即停**，避开 Amade「灯关还在听」坑）+ 功能模块开关。
+5. 「语音对话」设置页：ASR/TTS 后端切换、中文、云密钥。
+6. **外部 GPT-SoVITS 服务**（可选本地路径）：独立服务进程 + 桌宠 HTTP 流式客户端 + 设置页换模型/参考/语言。
+7. （可选）外部本地 ASR 服务（Qwen3/whisper）。
+8. 端到端用户亲测：说中文→低延迟回复→气泡显示→可打断→设置换后端/模型/语言生效；验证安装包轻量。
+
+## 十、已知坑/教训
+
+- Amadeus 麦克风 UX 差（两套入口混淆、指示灯与后端不同步、持续会话）——桌宠版重做干净交互，别照搬。
+- Amadeus 首启慢（import~30s+模型~21s+预热~7s≈60s；ASR 首次冷加载~13s）——云路径无此问题；本地外部服务可做预热+提示。
+- 桌宠 TTS provider 有架构守卫测试，新增 provider 守红线。
+- **别把 Amadeus 本体/torch/模型捆进桌宠**——违背轻量化核心命题。
+
+---
+
+**当前进度**：需求+轻量化架构已定稿、两项目已克隆、集成缝/低延迟机制/设置可扩展/环境均已核实。
+**尚未对桌宠做任何代码改动。** 下一步从阶段 1（桌宠轻量基线跑起来）开始，先出方案等用户确认。
