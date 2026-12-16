@@ -70,7 +70,7 @@
 | load() 时钟调用 | `datetime.now().astimezone()` → `self._clock()`（默认 lambda 同表达式），一次函数调用替换，无新 syscall/IO | 既有热路径，稳态开销不变 |
 | 受影响族 76 例 ×4 遍 | 4.87s / 5.15s / 4.96s / 4.83s | 既有 |
 | 负载敏感项 | `test_topic_hit_build_messages_fast_and_persists_async` 第 2 遍 5.02ms > 5ms 预算红，其余 3 遍绿；基线全量该例绿 | 既有 5ms 预算项，高负载边界抖动，与本 diff 无因果（时钟表达式等价） |
-| 全量基线对照 | 修复前 1839.69s（5F/9056P/18S）；修复后待回写 | 既有 |
+| 全量基线对照 | 修复前 1839.69s（5F/9056P/18S）；修复后 **1653.50s（0F/9061P/18S）** | 既有 |
 
 **结论**：① 稳态开销无变化（等价表达式替换）；② 无新增路径；③ 无新系统调用/网络/磁盘/线程；④ 无内存/缓存增长。
 依赖降级（lunar 1.5.0→1.4.8、PySide6 6.12.1→6.12.0）为同代版本，无 API 面变化（族 76 例 + 全量覆盖）。
@@ -95,8 +95,8 @@
 | 静态检查 | `.venv\Scripts\python.exe -m ruff check pet/ tests/` | All checks passed!（修复前后各一次） |
 | 聚焦 | `pytest -q`（5 失败用例 + test_runtime_dependencies.py） | 6 passed in 5.89s |
 | 受影响族满载复跑 | 族 76 例 ×4 遍 | 绿/负载抖动(5.02ms)/绿/绿，抖动项已归因记录 |
-| 全量 | `python -m pytest -q`（offscreen） | 运行中，结果待回写（基线对照 5F/9056P/18S，1839.69s） |
-| 架构红线 | `tests/test_architecture.py`（含在全量） | 随全量回写 |
+| 全量 | `python -m pytest -q`（offscreen） | **9061 passed, 18 skipped, 0 failed，1653.50s（27:33）**；基线对照 5F/9056P/18S（1839.69s） |
+| 架构红线 | `tests/test_architecture.py`（含在全量） | 随全量全绿（0F） |
 
 ## 七、已知限制与后续
 
