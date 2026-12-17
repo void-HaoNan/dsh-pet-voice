@@ -44,9 +44,13 @@ def build_voice_chat_service(config, *, log=print) -> VoiceChatService:
 
     backend = config.get("voice_chat_tts_backend") or "doubao_cloud"
     if backend == "gpt_sovits":
+        ref_audio = config.get("voice_chat_tts_ref_audio") or ""
+        if not ref_audio:
+            raise VoiceChatUnavailable(
+                "本地 GPT-SoVITS 需要参考音频：请在设置页「语音对话」填写参考音频与参考文本")
         tts = GptSovitsLocalTts(
             url=config.get("voice_chat_tts_url") or "http://127.0.0.1:9880",
-            ref_audio=config.get("voice_chat_tts_ref_audio") or "",
+            ref_audio=ref_audio,
             prompt_text=config.get("voice_chat_tts_ref_text") or "",
             text_lang=config.get("voice_chat_tts_language") or "zh",
         )

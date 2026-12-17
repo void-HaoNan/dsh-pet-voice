@@ -68,6 +68,13 @@ def test_build_cloud_default(qapp, keys, fake_player):
     assert svc._asr_key == "asr-key"
 
 
+def test_local_sovits_without_ref_audio_fails_fast(qapp, keys, fake_player):
+    """本地后端缺参考音频：构建即可见原因，不等到每句 HTTP 400 静默失败。"""
+    cfg = StubConfig({"voice_chat_tts_backend": "gpt_sovits"})
+    with pytest.raises(factory.VoiceChatUnavailable, match="参考音频"):
+        factory.build_voice_chat_service(cfg)
+
+
 def test_build_local_sovits_and_device(qapp, keys, fake_player):
     cfg = StubConfig({
         "voice_chat_tts_backend": "gpt_sovits",
