@@ -213,16 +213,16 @@
 
 **接管顺序**：本文件（§八纪律 + 本节状态）→ `ARCHITECTURE-DIRECTION.md`（方向/行为定稿）→ `IMPLEMENTATION-BLUEPRINT.md`（文件级）→ `WORK-PACKAGES.md`（工单）。
 
-**当前：阶段 2 已合并 main（`cfefb42`），推送待网络恢复**（证据见 `docs/PR-REPORT-VOICE-PHASE2-MIC-ASR-2026-12-17.md`）：
+**阶段 2 已合并 main（`cfefb42`）并推送**（证据见 `docs/PR-REPORT-VOICE-PHASE2-MIC-ASR-2026-12-17.md`）：
 `pet/voice_chat/` 三模块（mic/endpoint/asr）测试先行 29 例红→绿；headless 真机验收 3 句终句 0 错误，
 **端点后等待 78/91ms**、建连 220–270ms、60 帧/6s；全量 **9092P/0F/18S（29:01）**、ruff 全绿。
 修复 waveIn 回调消息常量（本机实测 0x3C0，原 0x3C2 静默丢帧）+ WAVEFORMATEX _pack_=1。
 key 在 keyring（ref `voice_chat/doubao_key`，明文不落盘）；aiohttp 显式声明 + collect-all（slim 三表无需改）。
-用户以「继续」确认质量门，已快进合并（12 文件 +1197）；**推送暂阻于网络（代理未运行 + 直连超时），Clash 开启后补推**。
+用户以「继续」确认质量门，已快进合并（12 文件 +1197）；推送一度阻于网络（代理未运行 + 直连超时），Clash 开启后已补推。
 本机默认麦 = NVIDIA Broadcast 虚拟麦（不交付音频），物理麦 = 设备 1 Newmine，设置页设备选择属阶段 6。
 本地 TTS 外置服务已就绪（9880），阶段 8 直接接线。
 
-**当前：阶段 3 全链路已通 + 极致延迟优化进行中**（分支 `feat/voice-phase3-outbound`；用户 2026-12-17 指令「先做极致的延迟优化」）：
+**阶段 3 全链路已通 + 极致延迟优化完成**（分支 `feat/voice-phase3-outbound`；用户 2026-12-17 指令「先做极致的延迟优化」）：
 首轮全链路 TTFA 1523–2586ms（3 轮鸣潮音色出声、人格一致）。瓶颈实测：本地 GPT-SoVITS 首块≈1.7s 占总时长 85%
 （api_v2 整句缓冲非真增量）。切分粒度矩阵：长句 cut3 首块 1208ms / **cut5 标点级 669ms（−45%）** / cut4 半句 844ms /
 短句 542ms / 首子句喂法 658ms。优化批：TTS cut5 + 子句级喂入（≥12字或句末发射）+ 预开 waveOut + 首句短提示；
@@ -259,3 +259,15 @@ Amadeus 本机 deepseek-flash 档实际生效的是①②④⑤⑥（投机 LLM 
   该账号服务端未开通任何语音合成资源。**需用户在火山控制台开通语音合成（或告知控制台里已开通的确切资源名）**；
   开通后用现有 ASR key 重试即可（协议已核：pet/tts/doubao.py SSE unidirectional，PCM 可直供 waveOut）。
   **替代出声路径已就绪**：本地 GPT-SoVITS v5（9880，鸣潮音色，听感已验收）可作阶段 3 验证出声，云 TTS 待授权后接。
+
+**当前：阶段 3 收口完成（2026-12-17 08:30，门禁全绿 → 合并 main → 推送）**：
+- 验证链 `VERIFICATION-CHAIN-VOICE.md` 项 1–9 全部实测过 + 用户逐项确认；项 10 打断如实标「未实现（阶段 4）」。
+- 三道本地门全绿（HEAD `cfffda8` + 本次文档回写）：ruff All checks passed；
+  全量 **9129P/16S/0F（17:39，offscreen + 干净 APPDATA）**；时序族 `test_voice_chat_*` 6 文件三路并行满载 ×3 **60P×3 全绿**。
+- 干净门禁须隔离用户数据目录：当日 06:53 实机验收安装的角色包 `active.json` 会使 2 个读真实状态的基线测试
+  （animation_prewarm_phase2 / click_talk_dialog）前提失效——归因与处置见 PR 报告 §六，非语音回归。
+  门禁进程用 `Start-Process` 脱离会话进程树启动（会话迁移会杀后台子进程，已两次中断门禁）。
+- 合并方式：main 快进到 feature 尖端（含文档回写提交），推送 main + feature 两分支。
+- **下一步待用户拍板**：阶段 4 打断（barge-in，方案已列：播放中开麦 + 能量/VAD 监测 + 打断编排
+  ①断 LLM 流 ②generation++ 作废排队句 ③TTS 取消 ④player.reset 截断 waveOut ⑤立即重臂 ASR；
+  防自激：播放期阈值抬高 + 尾 guard + 迟滞；目标「插话→静音」<300ms）或阶段 5 桌宠 UI 接入（气泡/热键/菜单/设置页）。

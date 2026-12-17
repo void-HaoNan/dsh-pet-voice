@@ -99,10 +99,23 @@ TTS 流式（本地 GPT-SoVITS / 豆包云 3.0 双 provider）→waveOut 出声�
 
 | 门 | 命令 | 结果 |
 |---|---|---|
-| 静态检查 | `ruff check pet/ tests/` | All checks passed! |
+| 静态检查 | `ruff check pet/ tests/` | All checks passed!（合并前 08:28 复查仍绿） |
 | 聚焦 | tts/player/service 三文件 | 24 passed（优化+3.0 后） |
-| 全量 | `python -m pytest -q`（offscreen） | 干净复跑待回写（优化前快照跑至 83% 无红） |
+| 全量 | `python -m pytest -q`（offscreen + 干净 APPDATA） | **9129 passed, 16 skipped, 0 failed，1059.52s（17:39）**（HEAD `cfffda8`，2026-12-17 08:10–08:27） |
+| 时序族满载复跑 | `test_voice_chat_*` 6 文件 ×3（三路并行互为负载，offscreen + 干净 APPDATA） | **60 passed ×3 全绿**（1.67s / 5.57s / 1.67s） |
 | 架构/依赖守卫 | 含在全量 | 顶层轻 import + aiohttp 已声明 |
+
+**干净门禁环境漂移归因（2026-12-17）**：首轮干净复跑（会话迁移中断于 56%）日志含 2 个 F，
+按收集顺序定位为 `test_animation_prewarm_phase2::test_enable_prewarm_reschedules_when_visible`
+与 `test_click_talk_dialog::test_builtin_character_discovers_real_names`——均在语音改动未触及的域。
+根因：当日 06:53 实机验收时桌宠安装角色包 `2.0.0-base-640x360` 并写 `active.json`，
+`catalog.resolve_character_video_dir` 优先返回该包目录（frameseq 布局、无 `videos/click`），
+两个读真实用户状态的基线测试前提失效。将 `APPDATA` 指向干净临时目录后两测试立即转绿（2 passed, 0.44s），
+故本轮全量以 offscreen + 干净 APPDATA 跑，隔离用户数据目录状态。
+本轮 16 个 skip 逐一映射均为平台/环境性跳过（macOS/POSIX 专属、symlink 权限、前台锁、真设备冒烟等），
+无语音域；较阶段 2 的 18 个少 2 个，属机器状态差异的环境性跳过。
+另记录基线既有行为（不修）：活动包无 click 素材时 `_discover_click_names` 回退内置名，
+与 `resolve_character_video_dir` 返回不一致——v4.4.0 快照即如此，非本次改动引入。
 
 ## 七、已知限制与后续
 
