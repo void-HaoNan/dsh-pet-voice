@@ -17,7 +17,7 @@
     on_open_chat / on_open_chat_settings                      → PetInstance.open_chat*
     on_open_modern_settings                                   → OverlayShell.open_settings_for
     on_show_balance / on_check_update / on_open_todo_panel /
-    on_voice_chime_* / on_festival_*                          → AppShell（进程级服务）
+    on_voice_chime_* / on_festival_* / on_toggle_voice_chat   → AppShell（进程级服务）
     toggle_agent_link                                         → agent_link_manager（共享 manager）
     toggle_proactive_enabled / set_proactive_option           → proactive_watcher（共享监视器）
     trigger_golden_spin / look_at_screen / rename_character   → 壳的 sprite 等价实现（作用被点 sprite）
@@ -446,6 +446,18 @@ class SpriteMenuFacade:
     @property
     def on_toggle_voice_chime(self):
         return _first_callable(self._hosts(), ("toggle_voice_chime",))
+
+    @property
+    def on_toggle_voice_chat(self):
+        """「语音对话」开关：``AppShell.toggle_voice_chat_mode``（进程级服务，作用全宠）。
+
+        注册表的可用性判定是 ``callable(getattr(pet, "on_toggle_voice_chat", None))``，
+        门面缺这个属性 overlay 菜单就会**静默少一项**（报时/节日/抽签同一口径）。
+        两个候选名：蓝图的方法名是 ``toggle_voice_chat_mode``，同时接受
+        ``toggle_voice_chat``（宿主自带同名方法时不必再包一层）。
+        """
+        return _first_callable(
+            self._hosts(), ("toggle_voice_chat_mode", "toggle_voice_chat"))
 
     @property
     def on_festival_now(self):

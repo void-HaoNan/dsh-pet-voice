@@ -444,6 +444,13 @@ _MUSIC_PLAYER_WARM_DELAY_MS = 2500
 #: ``hotkey_open_chat`` 不在此列：chat 的闸在 enable_chat 单源上。
 _VISION_HOTKEY_ACTIONS = frozenset({"look_screen", "screen_capture"})
 
+#: 归「实时语音对话 voice_chat」模块的全局快捷键动作（同 vision 的双守清单）。
+_VOICE_CHAT_HOTKEY_ACTIONS = frozenset({"voice_chat_toggle"})
+
+#: 语音对话逐句气泡的兜底展示时长：sticky 气泡由服务在回合结束/打断时收起，
+#: 这个时长只兜住"服务没来得及收"的滞留。
+_VOICE_CHAT_BUBBLE_MS = 8000
+
 
 def _warm_music_player_paths() -> None:
     """后台线程暖音乐播放器路径缓存（幂等，可重复调用）。
@@ -637,6 +644,9 @@ class PetInstance:
         win.on_network_info = self._slot_wrap(self.shell.open_network_info)
         win.on_voice_chime_now = self._slot_wrap(self.shell.trigger_voice_chime_now)
         win.on_toggle_voice_chime = self._slot_wrap(self.shell.toggle_voice_chime)
+        # 语音对话：进程级服务（AppShell.toggle_voice_chat_mode）；overlay 侧由
+        # SpriteMenuFacade.on_toggle_voice_chat 走同一方法。
+        win.on_toggle_voice_chat = self._slot_wrap(self.shell.toggle_voice_chat_mode)
         # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）。
         win.on_self_talk_speak = self._slot_wrap(self.shell.speak_self_talk)
         win.on_festival_now = self._slot_wrap(self.shell.trigger_festival_now)
@@ -1155,6 +1165,7 @@ class PetInstance:
             shell._sync_chime_service()
             shell._sync_festival_service()
             shell._sync_divination_service()
+            shell._sync_voice_chat_service()
             self._sync_animation_prewarm()
             self._refresh_chat_windows()
             _mac_set_dock_icon_visible(bool(self.config.get("show_dock_icon", True)))
@@ -1401,6 +1412,16 @@ class AppShell:
         self.chat_reply_reader = None
         if self._chat_reply_voice_wanted():
             self._ensure_chat_reply_reader()
+        # 实时语音对话（蓝图 §8）：进程级单例，**默认关**。构造延迟到 start()/
+        # 设置保存的 _sync_voice_chat_service——factory 会连带建专用 ChatService/
+        # TTS/播放器/几条线程，模块未激活或开关关着时一个都不该存在。
+        self.voice_chat_service = None
+        self._voice_chat_started = False
+        # 建不起来的原因（同一原因只提示一次：每次外部保存都会回到同步点）。
+        self._voice_chat_failure_text = None
+        # 最近一次真正上屏的气泡文本：收气泡时凭它确认那只气泡还归语音对话，
+        # 不会把随后冒出来的提醒/审批气泡一起关掉。
+        self._voice_chat_bubble_text = None
         # 节日提醒：进程级单例（多窗共用调度器）。**默认关闭** → 不创建服务；
         # 由用户在设置里开启后 _sync_festival_service 才创建并跑 30s tick。
         self.festival_service = None
@@ -2033,6 +2054,188 @@ class AppShell:
                     logging.exception("停止语音报时服务失败")
                 self.voice_chime_service = None
 
+    # ------------------------------------------------------------ 功能门控（语音对话）
+    def _voice_chat_wanted(self) -> bool:
+        """要不要有一条实时语音对话链路（模块激活 ∧ ``voice_chat_enabled``）。
+
+        模块闸在行为开关之上（与 todo/chime/festival 同口径）：``voice_chat`` 停用
+        后，光凭一个 ``voice_chat_enabled`` 键不许把麦、ASR、TTS 三条网络链路拉起来。
+        """
+        if not feature_activation_mod.is_active("voice_chat"):
+            return False
+        return bool(self.config.get("voice_chat_enabled", False))
+
+    def _ensure_voice_chat_service(self):
+        """懒创建语音对话编排器；建不起来就**可见地**告知（不崩、不静默）。
+
+        构建入口（``voice_chat.factory``）随后落盘，故 import 收在函数内：模块还
+        不存在时只影响本功能，不拖启动/其它服务。``VoiceChatUnavailable``（缺密钥、
+        服务不可达）与其它构建失败走同一条出口——都是"这次运行没有语音对话"，
+        原因原文进气泡/通知与日志。
+        """
+        service = getattr(self, "voice_chat_service", None)
+        if service is not None:
+            return service
+        try:
+            from .voice_chat.factory import build_voice_chat_service
+        except Exception as exc:  # 构建变体/尚未落盘/入口内部 import 失败
+            self._notify_voice_chat_unavailable(f"语音对话不可用：构建入口加载失败（{exc}）")
+            return None
+        try:
+            service = build_voice_chat_service(self.config, log=self._voice_chat_log)
+        except Exception as exc:
+            logging.warning("语音对话服务构建失败：%s", exc)
+            self._notify_voice_chat_unavailable(f"语音对话启动失败：{exc}")
+            return None
+        self.voice_chat_service = service
+        self._wire_voice_chat_callbacks(service)
+        self._voice_chat_failure_text = None
+        return service
+
+    def _voice_chat_log(self, message: str) -> None:
+        """服务日志缝（服务默认 ``print``；宿主统一落 logging）。"""
+        logging.getLogger("dsh-pet-standalone").info("%s", message)
+
+    def _wire_voice_chat_callbacks(self, service) -> None:
+        """接气泡缝：逐句刷新回复、打断/收尾时收起。
+
+        回调是服务侧的可选参数（``on_sentence`` / ``on_interrupt``）：宿主只改属性，
+        服务没有这个缝时留一条日志——声音照出、气泡缺，不假装接上了。
+        """
+        if hasattr(service, "on_sentence"):
+            service.on_sentence = self._voice_chat_show_bubble
+        else:
+            logging.info("语音对话服务未提供 on_sentence 回调，回复只出声不上气泡")
+        if hasattr(service, "on_interrupt"):
+            service.on_interrupt = self._voice_chat_hide_bubble
+
+    def _voice_chat_bubble_targets(self):
+        """气泡落点（overlay 壳优先，其次主窗；与 slot0 降级提示同口径）。"""
+        overlay = getattr(self, "_overlay_shell", None)
+        if overlay is not None:
+            yield overlay
+        win = getattr(getattr(self, "instance", None), "win", None)
+        if win is not None:
+            yield win
+
+    def _voice_chat_show_bubble(self, text: str) -> bool:
+        """逐句刷新回复气泡（sticky：回合结束/打断由服务主动收起）。
+
+        照 voice_chime ``_bubble`` 范式降级，但**不改道系统通知**：流式刷新每句一
+        条桌面通知会刷屏。审批/问题气泡占位（``_interactive_active``）或鱼在飞行
+        期时直接跳过这一句——无按钮 ``show_text`` 会被气泡控件静默丢弃（蓝图 §12
+        坑 6），下一句再试。返回是否真上了屏。
+        """
+        text = str(text or "").strip()
+        if not text:
+            return False
+        if not bool(self.config.get("voice_chat_bubble_enabled", True)):
+            return False
+        for target in self._voice_chat_bubble_targets():
+            bubble = getattr(target, "_speech_bubble", None)
+            if getattr(bubble, "_interactive_active", False):
+                return False
+            shower = getattr(target, "show_bubble", None)
+            if not callable(shower):
+                continue
+            try:
+                if shower(text, _VOICE_CHAT_BUBBLE_MS, sticky=True):
+                    self._voice_chat_bubble_text = text
+                    return True
+            except Exception:
+                logging.exception("语音对话气泡上屏失败")
+        logging.debug("语音对话气泡未上屏（不可见/提醒占位/飞行期）：%s", text)
+        return False
+
+    def _voice_chat_hide_bubble(self) -> None:
+        """收起语音对话气泡（打断/回合结束）：只收自己那只，不代关提醒气泡。"""
+        owned = getattr(self, "_voice_chat_bubble_text", None)
+        self._voice_chat_bubble_text = None
+        if not owned:
+            return
+        for target in self._voice_chat_bubble_targets():
+            bubble = getattr(target, "_speech_bubble", None)
+            if bubble is None:
+                continue
+            if getattr(bubble, "_interactive_active", False):
+                continue  # 审批气泡不属于语音对话，绝不代关
+            if getattr(bubble, "_raw_text", None) != owned:
+                # 气泡位已被别的功能接管（提醒/联动/歌词）：那只不归语音对话收
+                continue
+            try:
+                hide_for = getattr(target, "_hide_bubble_for_sprite", None)
+                alert_target = getattr(target, "alert_target_sprite", None)
+                sprite = alert_target() if callable(alert_target) else None
+                if sprite is None:
+                    sprite = getattr(target, "sprite", None)
+                if callable(hide_for) and sprite is not None:
+                    # overlay：气泡冒在 alert_target_sprite 上（_show_bubble_text 同源）
+                    hide_for(sprite)
+                    continue
+                hider = getattr(target, "hide_speech_bubble", None)
+                if callable(hider):
+                    hider()
+            except Exception:
+                logging.exception("收起语音对话气泡失败")
+
+    def _notify_voice_chat_unavailable(self, text: str) -> None:
+        """服务建不起来时的可见告知（气泡 → 系统通知 → 日志，同 slot0 降级口径）。"""
+        if text == getattr(self, "_voice_chat_failure_text", None):
+            return  # 每次外部保存都会回到同步点：同一原因只提示一次
+        self._voice_chat_failure_text = text
+        for target in self._voice_chat_bubble_targets():
+            shower = getattr(target, "show_bubble", None)
+            if callable(shower):
+                try:
+                    if shower(text, 9000):
+                        return
+                except Exception:
+                    logging.exception("提示语音对话不可用时冒泡失败")
+        notify = getattr(self, "system_notify", None)
+        if callable(notify) and bool(self.config.get("system_notifications_enabled", True)):
+            try:
+                notify("语音对话", text)
+                return
+            except Exception:
+                logging.exception("提示语音对话不可用时发通知失败")
+        logging.warning("语音对话不可用：%s", text)
+
+    def _sync_voice_chat_service(self) -> None:
+        """按配置启停实时语音对话；关闭时停麦、停泵并释放服务对象。
+
+        ``start()`` 与 ``_apply_external_config_change()`` 都挂这里：独立设置进程
+        保存出来的开关**只在后者的路径上**才能生效（蓝图 §12 坑 1 死开关）。
+        """
+        if self._voice_chat_wanted():
+            service = self._ensure_voice_chat_service()
+            if service is not None and not getattr(self, "_voice_chat_started", False):
+                try:
+                    service.start()  # 需要 Qt 事件循环在跑（内部起 15ms 泵与播放线程）
+                except Exception:
+                    logging.exception("启动语音对话服务失败")
+                    self._notify_voice_chat_unavailable("语音对话启动失败（详见日志）")
+                    return
+                self._voice_chat_started = True
+        elif getattr(self, "voice_chat_service", None) is not None:
+            try:
+                self.voice_chat_service.stop()
+            except Exception:
+                logging.exception("停止语音对话服务失败")
+            finally:
+                self.voice_chat_service = None
+                self._voice_chat_started = False
+            # sticky 气泡不会被自动收起：停服时显式收一次，免得停在屏幕上
+            self._voice_chat_hide_bubble()
+
+    def toggle_voice_chat_mode(self) -> None:
+        """「启用/关闭语音对话」开关（右键菜单/全局热键同一条入口）。"""
+        if not feature_activation_mod.is_active("voice_chat"):
+            # 模块停用：菜单已投影过滤、热键不注册；这里挡的是直达回调/旧布局残留，
+            # 否则一次调用就翻键（下次启动模块开了会莫名自动开麦）。
+            logging.info("语音对话模块未激活，忽略开关请求")
+            return
+        self._toggle_flag("voice_chat_enabled", self._sync_voice_chat_service)
+
     # ------------------------------------------------------------ 功能门控（节日提醒）
     def _festival_wanted(self) -> bool:
         # 模块闸在行为开关之上：festival 模块未激活时连总开关都不看。
@@ -2129,6 +2332,9 @@ class AppShell:
         self._sync_todo_service()
         self._sync_chime_service()
         self._sync_festival_service()
+        # 实时语音对话同在这里收敛：独立设置进程保存的开关没有第二条生效路径
+        # （蓝图 §12 坑 1「死开关」）。
+        self._sync_voice_chat_service()
         # 抽签的预合成也随配置收敛：音色/语速一变，缓存键就变了，必须重合。
         self._sync_divination_service()
         # 台词语音预缓存同样在这里收敛：设置页默认跑在独立进程
@@ -2694,6 +2900,9 @@ class AppShell:
         # "本分钟是否让位"。顺序反了会出现"报时先响、节日后响"从而两者都出声。
         self._sync_festival_service()
         self._sync_chime_service()
+        # 实时语音对话：默认关，关着时是 no-op；开启后要在事件循环里起泵起麦，
+        # 故放在壳/窗就绪之后、与其它进程级服务同批同步。
+        self._sync_voice_chat_service()
         # 每日一签：**启动就同步**，让「抽签中...」与今天那段签文在后台先合好。
         # 挂在点击那一刻已经晚了一拍——实测她点下去之后 1.2 秒合成才完成，
         # 那 1.2 秒就是她说的"合成还是太慢"。必须排在 _sync_chime_service 之后：
@@ -2801,6 +3010,8 @@ class AppShell:
         手动视觉（看看屏幕 / 截图提问）模块停用：这两个动作**不注册**——``apply``
         是全量重设，从 bindings 里拿掉即顺带注销旧绑定，留着空转的键只会让用户
         按下去毫无反应。回调落点另有早退兜底（残留绑定/老菜单直达时不再采集）。
+
+        语音对话开关同理按 ``voice_chat`` 模块激活剔除（同一条全量重设语义）。
         """
         service = getattr(self, "_hotkeys", None)
         if service is None or not getattr(service, "installed", False):
@@ -2808,18 +3019,24 @@ class AppShell:
         from .hotkeys import ACTIONS
 
         vision_active = feature_activation_mod.is_active("vision")
+        voice_chat_active = feature_activation_mod.is_active("voice_chat")
         bindings = {
             action: self.config.get(key) for action, key in ACTIONS.items()
             if vision_active or action not in _VISION_HOTKEY_ACTIONS
+            if voice_chat_active or action not in _VOICE_CHAT_HOTKEY_ACTIONS
         }
         callbacks = {
             "open_chat": self._hotkey_open_chat,
             "look_screen": self._hotkey_look_screen,
             "screen_capture": self._hotkey_screen_capture,
+            "voice_chat_toggle": self._hotkey_voice_chat,
         }
         if not vision_active:
             callbacks = {a: cb for a, cb in callbacks.items()
                          if a not in _VISION_HOTKEY_ACTIONS}
+        if not voice_chat_active:
+            callbacks = {a: cb for a, cb in callbacks.items()
+                         if a not in _VOICE_CHAT_HOTKEY_ACTIONS}
         try:
             failures = service.apply(bindings, callbacks)
         except Exception:
@@ -2870,6 +3087,15 @@ class AppShell:
         legacy = getattr(getattr(self.instance, "win", None), "on_screen_capture", None)
         if callable(legacy):
             legacy()
+
+    def _hotkey_voice_chat(self) -> None:
+        """语音对话开关：与右键「语音对话」同一条入口。
+
+        模块停用：早退（热键本身不注册，本条防残留绑定/直连回调兜底）。
+        """
+        if not feature_activation_mod.is_active("voice_chat"):
+            return
+        self.toggle_voice_chat_mode()
 
     def _install_session_watcher(self) -> None:
         """安装会话结束探测器（幂等；实例属性强引用保活，不跨实例共享）。"""
@@ -3254,6 +3480,14 @@ class AppShell:
         # 节日提醒同为进程级懒服务，退出必须一并停（理由同 voice_chime_service）。
         if self.festival_service is not None:
             self.festival_service.stop()
+        # 实时语音对话：停麦/停泵/停播放线程（服务无主 QTimer 时同样强引用对象图）。
+        if getattr(self, "voice_chat_service", None) is not None:
+            try:
+                self.voice_chat_service.stop()
+            except Exception:
+                logging.exception("退出时停止语音对话服务失败")
+            self.voice_chat_service = None
+            self._voice_chat_started = False
         # 退出收口：停掉本进程自拉起的 dsh web（父进程退出不带走 CREATE_NO_WINDOW
         # 的子进程，实机确认桌宠退出后 node 仍活着——只能由宿主自己收）。
         # 只杀自拉起登记表里且命令行复核通过的那个：用户手动起的实例不受影响。
@@ -3368,6 +3602,14 @@ class AppShell:
                     except Exception:
                         logging.debug("测试收口节日提醒服务失败", exc_info=True)
                     shell.festival_service = None
+                service = getattr(shell, "voice_chat_service", None)
+                if service is not None:
+                    try:
+                        service.stop()
+                    except Exception:
+                        logging.debug("测试收口语音对话服务失败", exc_info=True)
+                    shell.voice_chat_service = None
+                    shell._voice_chat_started = False
                 if getattr(shell, "instance", None) is not None:
                     win = getattr(shell.instance, "win", None)
                     lib = getattr(win, "lib", None)

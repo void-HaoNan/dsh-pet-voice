@@ -83,6 +83,96 @@ recovery
 
 ## 变更记录
 
+### 2026-12-17 — 实时语音对话 + 直播弹幕：登记 25 个全局键（蓝图 §5.1，config 侧准入）
+
+本刀**新增 25 个持久设置键**（`voice_chat_*` 24 个 + `hotkey_voice_chat` 1 个），
+不改任何既有键的默认值、归属与保存语义。**本记录只覆盖 config 侧登记**（默认值、
+reload 白名单、`set()` 归一化、`_normalize_pet_settings`、测试快照）；设置页行、
+`features.py` 模块卡片与 `hotkeys.py` 动作接线由并行的 WP6 工单负责，行键与搜索别名
+随行登记（本刀不建任何控件）。键表定稿见 `IMPLEMENTATION-BLUEPRINT.md` §5.1。
+
+先说明这批键的共同口径：**全部是进程级全局键**（主 `config.json`），不进
+`PER_SLOT_SETTING_KEYS`——麦克风、播放设备、后端与端点参数只有一份，每宠各存一份
+就是规范禁止的双真值；子宠页保存由设置进程的既有配置路由直写主配置（2026-10-09 口径），
+因此不存在「改了等于没改」的行。
+
+| 项 | 本刀口径 |
+|---|---|
+| setting_id | 见下方「键清单与默认值」表（25 个，全部按蓝图 §5.1 原文命名） |
+| domain_id / group_id | 既有「语音」域（`voice`）：`voice_chat`（「语音对话」组）与 `voice_chat_danmaku`（「直播弹幕」组）。不新开一级域：侧栏没有余量，且两者都属于语音能力，凑不出第二个稳定组 |
+| title / description / search_aliases | 组内行的标题/说明由 WP6 装配时写；建议搜索别名：语音对话 / 实时语音 / 麦克风 / 打断 / 转写 / ASR / 合成 / 朗读 / TTS / GPT-SoVITS / 豆包语音 / 弹幕 / 直播间 / 房间号。**别名与行文案不复制到 config 层**（说明只有设置页一份来源） |
+| default | 逐键见表。总开关 `False`、弹幕 `False`+平台 `off`；后端默认 `doubao_cloud`（本机不保证装了本地服务）；语言 `zh`；端点 160/450/300 与 `pet/voice_chat/service.py` 构造默认一致；设备 `-1`=系统默认；热键 `""`=不绑；弹幕批处理 2000 / 冷却 3000 ms |
+| capability_requirement / platform_availability | 三端同建、无新 `sys.platform` 分支（行的真实创建在 WP6）。实际能力取决于：系统音频设备可用；云后端需网络 + keyring 密钥（`voice_chat/doubao_key`）；本地 GPT-SoVITS 需用户另装服务在 `tts_url` 上跑。全局热键只有 Windows 能注册（既有 `hotkeys.is_supported()`），其它平台键照常可见可存但不注册 |
+| disclosure_level | `primary`：`voice_chat_enabled` / `_interrupt_enabled` / `_bubble_enabled` / `_danmaku_enabled` / `_danmaku_platform` / `hotkey_voice_chat`（动作级偏好）；`advanced`：其余 19 个（后端选择、URL、模型/参考音频/参考文本、语言、音色、设备序号、端点参数、房间号、批处理窗口、冷却）——都是实现参数，收进 advanced 披露并给风险说明 |
+| dependency | 三层门控的第一层是 `feature_activation` 的 `voice_chat` 模块（服务构造前早退）；功能内部：`voice_chat_enabled` 是总开关，弹幕键只在 `_danmaku_enabled` 且平台非 `off` 时生效；`tts_backend=gpt_sovits` 依赖 `tts_url` 上真有服务，`asr_backend=qwen3/whisper` 同理依赖 `asr_url`。云密钥与弹幕 cookie **不进 config**（keyring：`voice_chat/doubao_key`、`voice_chat/danmaku_cookie`） |
+| preview_target | 无（本刀无 UI，也不维护演示专用副本）；预览随 WP6 的设置页落地 |
+| commit_policy | `immediate`——随设置窗关闭的既有 `_write_config` 写回，不新增写盘路径。生效时机由消费方决定：服务 `apply_config()` 下一次启动/重连时读取；本刀不承诺运行期热切换 |
+| migration | **新键**：老配置缺省 → 取默认（升级用户行为与改动前逐位相同）。`Config.reload` 白名单与 `set()` 归一化集合同步登记；`tests/test_config_schema.py` 的 `RELOAD_WHITELIST_SNAPSHOT`（实测 169 → 194；本文件
+旧注释的 162 是更早口径，已按真实字面量校正）与 `DEFAULTS_SNAPSHOT` 钉住。显式 `null` **不采纳**（不在 `_NULL_ACCEPTING_KEYS`）：按既有口径视为「磁盘没提供」，保留内存现值；脏值在归一化阶段收敛回默认/护栏区间。回滚方向：从 `_initial_data` 与白名单摘掉这批键后，磁盘上的值作为表外键在下次保存时被丢弃（与历次键退役同规） |
+| recovery | 无需专门恢复路径：失败面只有写盘失败（走既有设置窗关闭闸门）与后端不可用（只降级为「没有声音/没有转写」，不改其它键）；损坏值在 `Config()` 构造时被归一化，不会阻断启动或独立设置页 |
+
+键清单与默认值（`pet/config.py::Config._initial_data`；归一化见
+`_normalize_pet_settings`，脏值一律回落默认或夹进护栏区间）：
+
+| 键 | 默认 | 取值 / 归一化 |
+|---|---|---|
+| `voice_chat_enabled` | `False` | 布尔（`_bool_or_default`）；总开关，默认关 = 未启用时行为与改动前一致 |
+| `voice_chat_asr_backend` | `"doubao_cloud"` | `qwen3` / `whisper` / `doubao_cloud`，枚举外回默认 |
+| `voice_chat_asr_url` | `""` | 本地 ASR 服务地址；空 = 后端自己的默认地址；非字符串回 `""` |
+| `voice_chat_asr_language` | `"zh"` | 语言码（小写，≤16）；空/非字符串回 `zh` |
+| `voice_chat_tts_backend` | `"doubao_cloud"` | `gpt_sovits` / `doubao_cloud` |
+| `voice_chat_tts_url` | `"http://127.0.0.1:9880"` | GPT-SoVITS `api_v2.py` 默认端口（蓝图 §3.5）；文本 ≤300 |
+| `voice_chat_tts_model_gpt` | `""` | GPT 权重路径；空 = 未配置；文本 ≤500 |
+| `voice_chat_tts_model_sovits` | `""` | SoVITS 权重路径；空 = 未配置；文本 ≤500 |
+| `voice_chat_tts_ref_audio` | `""` | 参考音频路径；空 = 未配置；文本 ≤500 |
+| `voice_chat_tts_ref_text` | `""` | 参考文本；文本 ≤2000（参考句通常很短，不设更细的模板） |
+| `voice_chat_tts_language` | `"zh"` | 语言码（小写，≤16）；空/非字符串回 `zh` |
+| `voice_chat_tts_voice` | `""` | 豆包云音色 id；空 = 后端默认音色；文本 ≤120 |
+| `voice_chat_input_device` | `-1` | `-1` = 系统默认；整数夹到 `[-1, 1024]`，脏值回 `-1` |
+| `voice_chat_output_device` | `-1` | 同上 |
+| `voice_chat_interrupt_enabled` | `True` | 布尔；用户开口打断播放（barge-in） |
+| `voice_chat_bubble_enabled` | `True` | 布尔；回复同时上气泡 |
+| `voice_chat_endpoint_short_ms` | `160` | 整数夹到 `[0, 10000]` ms；与 `service.py` 构造默认一致 |
+| `voice_chat_endpoint_long_ms` | `450` | 整数夹到 `[0, 10000]` ms |
+| `voice_chat_endpoint_rms` | `300` | 整数夹到 `[0, 32768]`（PCM16 能量阈） |
+| `hotkey_voice_chat` | `""` | 全局热键（动作键 `voice_chat_toggle`）；`hotkey_spec.normalize()` 收成规范形式，无修饰键/不认识一律 `""` = 未绑定 |
+| `voice_chat_danmaku_enabled` | `False` | 布尔；弹幕输入总开关 |
+| `voice_chat_danmaku_platform` | `"off"` | `off` / `bili` / `douyin`，枚举外回 `off` |
+| `voice_chat_danmaku_room_id` | `""` | 直播间号；文本 ≤64；cookie 不进 config（keyring `voice_chat/danmaku_cookie`） |
+| `voice_chat_danmaku_batch_window_ms` | `2000` | 整数夹到 `[0, 60000]` ms；批处理聚合窗口（方向 §6 的批处理+去重） |
+| `voice_chat_danmaku_cooldown_ms` | `3000` | 整数夹到 `[0, 600000]` ms；回复冷却（方向 §6 的限流） |
+
+默认值理由（准入第 3 条「有可靠默认值」）：
+
+- **总开关/弹幕关**：两者都是主动打扰型能力（会出声、会说话），与
+  `voice_chime_enabled` / `todo_reminder_speak` 同口径——升级用户不勾就完全无感。
+- **后端默认豆包云**：本地 GPT-SoVITS / Qwen3-ASR 是用户可选安装（蓝图 §0/§4.5 的
+  显卡探测只用于「推荐」），拿本地当默认等于新装即无声；云后端在填好 keyring 密钥后
+  即开即用。显卡充足时由探测结果推荐本地，用户可覆盖。
+- **`tts_url` 给 `127.0.0.1:9880`**：那不是「连上了」的承诺，而是 GPT-SoVITS 整合包
+  `api_v2.py` 的默认端口（蓝图 §3.5），用户另装后通常不用改。
+- **端点 160/450/300**：与 `pet/voice_chat/service.py` 当前构造默认逐值一致，默认值
+  不是第二份调优真值；改参数只走这三个键。
+- **语言 `zh`**：用户已确认中文对话；ASR/TTS 语言是**参数**，换语言不改引擎。
+- **设备 `-1`**：跟随系统默认，换耳机/换机器不用改配置；具体设备序号只在用户显式选中时写入。
+- **热键空**：空 = 未注册任何系统级热键，与加这个功能之前的行为逐位相同。
+- **弹幕 2000/3000**：方向 §6 只定稿「批处理+去重、相关性筛选+限流」，未给数值；
+  2s 聚合窗口 + 3s 冷却是不刷屏的保守起点，作为**可调实现参数**登记，不是行为契约。
+
+准出对应（本刀只适用与 config 登记相关的条目）：
+
+1. **契约**：键、默认值、归属、依赖、平台可见性、披露层级、保存语义逐条见上表；
+   新键无旧键/旧入口迁移问题；失败路径沿用既有设置窗保存闸门，后端不可用只降级出声。
+2. **TDD**：`tests/test_config_schema.py` 先红后绿——快照与 5 条聚焦用例（默认值、
+   脏值归一、合法值保留、`set()` 归一、落盘→重读往返）共 **7 failed → 73 passed**；
+   `tests/test_config_reload_null.py` + `tests/test_settings_default_marks.py`
+   相关族 **25 passed**；ruff 全绿。全量套件未跑（按合并批门禁口径留给批收口）。
+3. **布局与可访问性**：本刀无 UI 改动（不新增/移动/删除任何控件或行）。
+4. **跨平台**：产品代码无新平台分支；真实 GUI 验收不适用（无 UI）。
+5. **视觉与文档**：本记录即变更记录；蓝图 §5.1 已定稿键表，实现与文档同批落地。
+
+
+
 ### 2026-10-21 — 新增一级域「功能」（功能模块启用/停用卡片，staged 语义）
 
 本刀**新增 1 个一级能力域与 1 个持久设置的可见入口**（`feature_activation` 键与迁移

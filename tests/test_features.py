@@ -42,6 +42,8 @@ EXPECTED_IDS = {
     "system_tools",
     "stream_capture",
     "cross_screen",
+    # 第三批新增：实时语音对话。它**不进** MIGRATION_BASELINE（新模块老用户默认关）。
+    "voice_chat",
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -138,7 +140,8 @@ class TestInventory:
         declared = {
             1: {"weather", "divination", "todo", "festival"},
             2: {"voice", "music"},
-            3: {"chat", "file_interpret", "vision", "proactive", "agent_link", "dynamic_island"},
+            3: {"voice_chat", "chat", "file_interpret", "vision", "proactive",
+                "agent_link", "dynamic_island"},
             4: {"quick_launch", "system_tools", "stream_capture", "cross_screen"},
         }
         for batch, ids in declared.items():
@@ -186,12 +189,15 @@ class TestQuerySurface:
         assert features.get("nope") is None
 
     def test_migration_baseline_is_all_ids_in_order(self):
-        # 注意：这张表刻意写死（老用户升级继承历史全集，新模块默认关）。
-        # 以后新增模块时本断言会红——那时必须显式决定它不进基线，并把这里
-        # 改成 `set(MIGRATION_BASELINE) <= set(FEATURES)`。
-        assert MIGRATION_BASELINE == tuple(spec.id for spec in features.all_features())
+        # 这张表刻意写死（老用户升级继承历史全集，新模块默认关）。2026-12-17 起
+        # 它与 FEATURES 不再相等：voice_chat 是新能力，升级用户**不继承**，
+        # 于是这里从「相等」改成「子集 + 显式点名不进基线的模块」。
+        baseline_order = [spec.id for spec in features.all_features()
+                          if spec.id in set(MIGRATION_BASELINE)]
+        assert MIGRATION_BASELINE == tuple(baseline_order)
         assert len(set(MIGRATION_BASELINE)) == len(MIGRATION_BASELINE)
-        assert set(MIGRATION_BASELINE) == set(FEATURES)
+        assert set(MIGRATION_BASELINE) <= set(FEATURES)
+        assert set(FEATURES) - set(MIGRATION_BASELINE) == {"voice_chat"}
 
 
 # ---------------------------------------------------------------- 启用集合归一化

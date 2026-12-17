@@ -9,7 +9,8 @@ import threading
 import time
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QObject, Signal
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication
 
 from pet.voice_chat.barge_in import BargeInDetector
 from pet.voice_chat.endpoint import (
@@ -116,7 +117,7 @@ def test_endpoint_reset_speaking_seeds_short_interjection():
 
 @pytest.fixture(scope="module")
 def qapp():
-    app = QCoreApplication.instance() or QCoreApplication([])
+    app = QApplication.instance() or QApplication([])
     yield app
 
 

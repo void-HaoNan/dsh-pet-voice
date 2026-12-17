@@ -4,7 +4,8 @@ import threading
 import time
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QObject, Signal
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication
 
 from pet.voice_chat.service import VoiceChatService
 from pet.voice_chat.tts import StreamFormat, TtsStream
@@ -12,7 +13,7 @@ from pet.voice_chat.tts import StreamFormat, TtsStream
 
 @pytest.fixture(scope="module")
 def qapp():
-    app = QCoreApplication.instance() or QCoreApplication([])
+    app = QApplication.instance() or QApplication([])
     yield app
 
 

@@ -97,6 +97,8 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "hotkey_open_chat",
         "hotkey_look_screen",
         "hotkey_screen_capture",
+        # 实时语音对话的热键（蓝图 §5.1；动作键 voice_chat_toggle）
+        "hotkey_voice_chat",
         "harness_autostart",
         "harness_launch_target",
         "idle_low_fps_enabled",
@@ -167,6 +169,32 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "todo_reminder_lead_minutes",
         "todo_reminder_speak",
         "user_customized",
+        # 实时语音对话 19 键（蓝图 §5.1；全部进程级全局键）
+        "voice_chat_enabled",
+        "voice_chat_asr_backend",
+        "voice_chat_asr_url",
+        "voice_chat_asr_language",
+        "voice_chat_tts_backend",
+        "voice_chat_tts_url",
+        "voice_chat_tts_model_gpt",
+        "voice_chat_tts_model_sovits",
+        "voice_chat_tts_ref_audio",
+        "voice_chat_tts_ref_text",
+        "voice_chat_tts_language",
+        "voice_chat_tts_voice",
+        "voice_chat_input_device",
+        "voice_chat_output_device",
+        "voice_chat_interrupt_enabled",
+        "voice_chat_bubble_enabled",
+        "voice_chat_endpoint_short_ms",
+        "voice_chat_endpoint_long_ms",
+        "voice_chat_endpoint_rms",
+        # 直播弹幕 5 键（蓝图 §5.1；cookie 走 keyring，不进 config）
+        "voice_chat_danmaku_enabled",
+        "voice_chat_danmaku_platform",
+        "voice_chat_danmaku_room_id",
+        "voice_chat_danmaku_batch_window_ms",
+        "voice_chat_danmaku_cooldown_ms",
         "voice_chime_custom_quotes_en",
         "voice_chime_custom_quotes_zh",
         "voice_chime_custom_times",
@@ -247,6 +275,10 @@ SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "ch
 # 一次；共创者定稿的 token 成本闸），白名单 159。
 # 2026-10-22 加场景扮演 3 键（roleplay_enabled / roleplay_scene / roleplay_cast；
 # 每宠键，默认关/空），白名单 162。
+# 2026-12-17 加实时语音对话 + 直播弹幕 25 键（voice_chat_* 24 + hotkey_voice_chat 1，
+# 蓝图 §5.1 定稿；全部进程级全局键，默认关/云后端/设备 -1）。白名单 169 → 194
+# （按 `RELOAD_WHITELIST_SNAPSHOT` 的实测字面量计；上面历次注释末值 162 是更早口径，
+# 与本批无关，这里按真实字面量校正）。
 DEFAULTS_SNAPSHOT = RELOAD_WHITELIST_SNAPSHOT | SPECIAL_CASED_KEYS
 
 
@@ -298,6 +330,205 @@ def test_special_cased_keys_are_the_only_difference(tmp_path):
     whitelist = _actual_reload_whitelist()
     assert defaults - whitelist == SPECIAL_CASED_KEYS
     assert whitelist - defaults == frozenset()
+
+
+# --------------------------------------- 实时语音对话 + 直播弹幕（蓝图 §5.1）
+# 25 个**进程级全局键**（不进 PER_SLOT_SETTING_KEYS：麦克风/播放/后端都是单份，
+# 每宠各存一份就是双真值）。默认值必须让"未启用"时与改动前逐位相同：
+# 总开关关、弹幕平台 off、设备 -1（系统默认）、热键空（不抢系统键）。
+VOICE_CHAT_KEYS = frozenset({
+    "voice_chat_enabled",
+    "voice_chat_asr_backend",
+    "voice_chat_asr_url",
+    "voice_chat_asr_language",
+    "voice_chat_tts_backend",
+    "voice_chat_tts_url",
+    "voice_chat_tts_model_gpt",
+    "voice_chat_tts_model_sovits",
+    "voice_chat_tts_ref_audio",
+    "voice_chat_tts_ref_text",
+    "voice_chat_tts_language",
+    "voice_chat_tts_voice",
+    "voice_chat_input_device",
+    "voice_chat_output_device",
+    "voice_chat_interrupt_enabled",
+    "voice_chat_bubble_enabled",
+    "voice_chat_endpoint_short_ms",
+    "voice_chat_endpoint_long_ms",
+    "voice_chat_endpoint_rms",
+    "hotkey_voice_chat",
+    "voice_chat_danmaku_enabled",
+    "voice_chat_danmaku_platform",
+    "voice_chat_danmaku_room_id",
+    "voice_chat_danmaku_batch_window_ms",
+    "voice_chat_danmaku_cooldown_ms",
+})
+
+
+def test_voice_chat_keys_default_to_inert_values(tmp_path):
+    """默认值钉死：新装/升级都没开任何东西，也不会去连不存在的本地服务。"""
+    cfg = Config(base=tmp_path)
+    assert VOICE_CHAT_KEYS <= set(cfg.data)
+
+    assert cfg.data["voice_chat_enabled"] is False
+    # 后端默认豆包云：本机不保证装了 GPT-SoVITS / Qwen3-ASR，本地服务不可用时
+    # 默认值也不能让开关一开就撞死。
+    assert cfg.data["voice_chat_asr_backend"] == "doubao_cloud"
+    assert cfg.data["voice_chat_tts_backend"] == "doubao_cloud"
+    # GPT-SoVITS api_v2.py 的默认端口（蓝图 §3.5）
+    assert cfg.data["voice_chat_tts_url"] == "http://127.0.0.1:9880"
+    assert cfg.data["voice_chat_asr_url"] == ""
+    assert cfg.data["voice_chat_tts_model_gpt"] == ""
+    assert cfg.data["voice_chat_tts_model_sovits"] == ""
+    assert cfg.data["voice_chat_tts_ref_audio"] == ""
+    assert cfg.data["voice_chat_tts_ref_text"] == ""
+    # 中文对话是本项目的既定口径（方向文档 §6）
+    assert cfg.data["voice_chat_asr_language"] == "zh"
+    assert cfg.data["voice_chat_tts_language"] == "zh"
+    assert cfg.data["voice_chat_tts_voice"] == ""
+    # -1 = 系统默认设备（不绑定具体设备序号）
+    assert cfg.data["voice_chat_input_device"] == -1
+    assert cfg.data["voice_chat_output_device"] == -1
+    assert cfg.data["voice_chat_interrupt_enabled"] is True
+    assert cfg.data["voice_chat_bubble_enabled"] is True
+    # 端点参数与 pet/voice_chat/service.py 的构造默认一致（160/450/300）
+    assert cfg.data["voice_chat_endpoint_short_ms"] == 160
+    assert cfg.data["voice_chat_endpoint_long_ms"] == 450
+    assert cfg.data["voice_chat_endpoint_rms"] == 300
+    # 空串 = 未绑定（不注册任何系统级热键）
+    assert cfg.data["hotkey_voice_chat"] == ""
+    # 弹幕默认关、平台 off、房间号空
+    assert cfg.data["voice_chat_danmaku_enabled"] is False
+    assert cfg.data["voice_chat_danmaku_platform"] == "off"
+    assert cfg.data["voice_chat_danmaku_room_id"] == ""
+    assert cfg.data["voice_chat_danmaku_batch_window_ms"] == 2000
+    assert cfg.data["voice_chat_danmaku_cooldown_ms"] == 3000
+
+
+def test_dirty_voice_chat_keys_are_normalized(tmp_path):
+    """手改 config.json 的脏值（字符串布尔/容器/非数值）必须落回默认或区间内。"""
+    _write_config(tmp_path, {
+        "version": 4,
+        "voice_chat_enabled": "false",
+        "voice_chat_asr_backend": [1, 2],
+        "voice_chat_tts_backend": "nope",
+        "voice_chat_asr_language": {"a": 1},
+        "voice_chat_tts_language": "",
+        "voice_chat_tts_url": 42,
+        "voice_chat_tts_voice": ["x"],
+        "voice_chat_input_device": "mic",
+        "voice_chat_output_device": -9,
+        "voice_chat_interrupt_enabled": "false",
+        "voice_chat_bubble_enabled": "true",
+        "voice_chat_endpoint_short_ms": "abc",
+        "voice_chat_endpoint_long_ms": -5,
+        "voice_chat_endpoint_rms": float("inf"),
+        "voice_chat_danmaku_enabled": "false",
+        "voice_chat_danmaku_platform": ["bili"],
+        "voice_chat_danmaku_room_id": 123,
+        "voice_chat_danmaku_batch_window_ms": "x",
+        "hotkey_voice_chat": "p",
+    })
+    cfg = Config(base=tmp_path)
+
+    assert cfg.data["voice_chat_enabled"] is False, "'false' 不得被 bool() 误开"
+    assert cfg.data["voice_chat_asr_backend"] == "doubao_cloud"
+    assert cfg.data["voice_chat_tts_backend"] == "doubao_cloud"
+    assert cfg.data["voice_chat_asr_language"] == "zh"
+    assert cfg.data["voice_chat_tts_language"] == "zh", "空语言串回 zh"
+    assert cfg.data["voice_chat_tts_url"] == ""
+    assert cfg.data["voice_chat_tts_voice"] == ""
+    assert cfg.data["voice_chat_input_device"] == -1
+    assert cfg.data["voice_chat_output_device"] == -1
+    assert cfg.data["voice_chat_interrupt_enabled"] is False
+    assert cfg.data["voice_chat_bubble_enabled"] is True
+    assert cfg.data["voice_chat_endpoint_short_ms"] == 160
+    assert cfg.data["voice_chat_endpoint_long_ms"] == 0
+    assert cfg.data["voice_chat_endpoint_rms"] == 32768
+    assert cfg.data["voice_chat_danmaku_enabled"] is False
+    assert cfg.data["voice_chat_danmaku_platform"] == "off"
+    assert cfg.data["voice_chat_danmaku_room_id"] == ""
+    assert cfg.data["voice_chat_danmaku_batch_window_ms"] == 2000
+    # 显式 null 不是合法取值（不在 _NULL_ACCEPTING_KEYS）：保留默认
+    assert cfg.data["voice_chat_danmaku_cooldown_ms"] == 3000
+    assert cfg.data["hotkey_voice_chat"] == "", "无修饰键不得注册成全局热键"
+
+
+def test_voice_chat_legal_values_are_kept(tmp_path):
+    """合法取值原样保留（归一化不得顺手吃掉用户真正选的东西）。"""
+    cfg = _load_with(
+        tmp_path,
+        voice_chat_asr_backend="qwen3",
+        voice_chat_tts_backend="gpt_sovits",
+        voice_chat_asr_language="en",
+        voice_chat_tts_language="ja",
+        voice_chat_tts_url="http://127.0.0.1:9988",
+        voice_chat_tts_ref_text="  中文参考文本  ",
+        voice_chat_input_device=3,
+        voice_chat_output_device=0,
+        voice_chat_endpoint_short_ms=200,
+        voice_chat_endpoint_long_ms=800,
+        voice_chat_endpoint_rms=500,
+        voice_chat_danmaku_platform="bili",
+        voice_chat_danmaku_room_id=" 123456 ",
+        hotkey_voice_chat="ctrl+shift+v",
+    )
+    assert cfg.data["voice_chat_asr_backend"] == "qwen3"
+    assert cfg.data["voice_chat_tts_backend"] == "gpt_sovits"
+    assert cfg.data["voice_chat_asr_language"] == "en"
+    assert cfg.data["voice_chat_tts_language"] == "ja"
+    assert cfg.data["voice_chat_tts_url"] == "http://127.0.0.1:9988"
+    assert cfg.data["voice_chat_tts_ref_text"] == "中文参考文本"
+    assert cfg.data["voice_chat_input_device"] == 3
+    assert cfg.data["voice_chat_output_device"] == 0
+    assert cfg.data["voice_chat_endpoint_short_ms"] == 200
+    assert cfg.data["voice_chat_endpoint_long_ms"] == 800
+    assert cfg.data["voice_chat_endpoint_rms"] == 500
+    assert cfg.data["voice_chat_danmaku_platform"] == "bili"
+    assert cfg.data["voice_chat_danmaku_room_id"] == "123456"
+    assert cfg.data["hotkey_voice_chat"] == "Ctrl+Shift+V"
+
+
+def test_set_normalizes_voice_chat_keys(tmp_path):
+    """set() 的归一化名单覆盖这批键（设置页写回不得绕过钳制）。"""
+    cfg = Config(base=tmp_path)
+
+    cfg.set("voice_chat_enabled", "false")
+    assert cfg.data["voice_chat_enabled"] is False
+    cfg.set("voice_chat_asr_backend", {"x": 1})
+    assert cfg.data["voice_chat_asr_backend"] == "doubao_cloud"
+    cfg.set("voice_chat_danmaku_platform", "nope")
+    assert cfg.data["voice_chat_danmaku_platform"] == "off"
+    cfg.set("voice_chat_endpoint_short_ms", "abc")
+    assert cfg.data["voice_chat_endpoint_short_ms"] == 160
+    cfg.set("voice_chat_input_device", "mic")
+    assert cfg.data["voice_chat_input_device"] == -1
+    cfg.set("voice_chat_danmaku_batch_window_ms", -1)
+    assert cfg.data["voice_chat_danmaku_batch_window_ms"] == 0
+    cfg.set("hotkey_voice_chat", "ctrl+alt+v")
+    assert cfg.data["hotkey_voice_chat"] == "Ctrl+Alt+V"
+
+
+def test_voice_chat_keys_survive_save_and_reload(tmp_path):
+    """落盘 → 新实例读回：合法值不被 reload 白名单丢掉，也不被归一化改写。"""
+    cfg = Config(base=tmp_path)
+    cfg.set("voice_chat_enabled", True)
+    cfg.set("voice_chat_tts_backend", "gpt_sovits")
+    cfg.set("voice_chat_tts_model_gpt", r"D:\models\gpt.ckpt")
+    cfg.set("voice_chat_output_device", 2)
+    cfg.set("voice_chat_danmaku_platform", "douyin")
+    cfg.set("voice_chat_danmaku_room_id", "88888")
+    cfg.set("hotkey_voice_chat", "Ctrl+Alt+V")
+    assert cfg.save() is True
+
+    loaded = Config(base=tmp_path)
+    assert loaded.data["voice_chat_enabled"] is True
+    assert loaded.data["voice_chat_tts_backend"] == "gpt_sovits"
+    assert loaded.data["voice_chat_tts_model_gpt"] == r"D:\models\gpt.ckpt"
+    assert loaded.data["voice_chat_output_device"] == 2
+    assert loaded.data["voice_chat_danmaku_platform"] == "douyin"
+    assert loaded.data["voice_chat_danmaku_room_id"] == "88888"
+    assert loaded.data["hotkey_voice_chat"] == "Ctrl+Alt+V"
 
 
 # ---------------------------------------------------------------- #129 脏值归一化

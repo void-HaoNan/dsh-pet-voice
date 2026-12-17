@@ -312,6 +312,58 @@ FEATURES: dict[str, FeatureSpec] = {
         batch=BATCH_SECOND,
         entry_names=("「音乐」子菜单（唱歌/歌词/播放器）",),
     ),
+    # ============================================================ 第三批：声音（语音对话）
+    # 语音对话 voice_chat —— 实时麦克风对话（蓝图 §7；WP1-WP8 的落点）
+    #   菜单：registry.py 的 voice_chat_toggle（默认布局 visible:false, section=tools）
+    #   配置：蓝图 §5.1 的 24 个 voice_chat_* + hotkey_voice_chat。弹幕 cookie 走
+    #         keyring（secret_ref="voice_chat/danmaku_cookie"）不进 config.json，
+    #         豆包云密钥同理（tts_secrets）——两者都不是本模块的配置键。
+    #   硬依赖 chat：回复文本来自 ChatService；voice 只是**可选**增强（实时链路自带
+    #   播放器，不靠报时通道，缺了 voice 顶多少一个音色来源）。
+    #   **不进 MIGRATION_BASELINE**：老版本里不存在的能力，升级后默认关（功能页可开）。
+    "voice_chat": FeatureSpec(
+        id="voice_chat",
+        name="语音对话",
+        desc="对着麦克风说话就能实时对话：边说边答，可打断、可念回复气泡，也支持弹幕。",
+        category=CATEGORY_VOICE,
+        search_aliases=("语音对话", "语音聊天", "实时语音", "麦克风", "说话", "打断",
+                        "弹幕", "voice chat", "voice_chat", "realtime voice"),
+        requires=("chat",),
+        optional_deps=("voice",),
+        menu_action_ids=("voice_chat_toggle",),
+        config_keys=(
+            "voice_chat_enabled",
+            "voice_chat_asr_backend",
+            "voice_chat_asr_url",
+            "voice_chat_asr_language",
+            "voice_chat_tts_backend",
+            "voice_chat_tts_url",
+            "voice_chat_tts_model_gpt",
+            "voice_chat_tts_model_sovits",
+            "voice_chat_tts_ref_audio",
+            "voice_chat_tts_ref_text",
+            "voice_chat_tts_language",
+            "voice_chat_tts_voice",
+            "voice_chat_input_device",
+            "voice_chat_output_device",
+            "voice_chat_interrupt_enabled",
+            "voice_chat_bubble_enabled",
+            "voice_chat_endpoint_short_ms",
+            "voice_chat_endpoint_long_ms",
+            "voice_chat_endpoint_rms",
+            "hotkey_voice_chat",
+            "voice_chat_danmaku_enabled",
+            "voice_chat_danmaku_platform",
+            "voice_chat_danmaku_room_id",
+            "voice_chat_danmaku_batch_window_ms",
+            "voice_chat_danmaku_cooldown_ms",
+        ),
+        needs_network=True,  # 云 ASR/TTS + chat provider 都是网络请求
+        needs_paid=True,  # 主路径要自备豆包云/模型服务凭据（本地后端可绕开）
+        needs_external_process=True,  # 外部 GPT-SoVITS / 本地 ASR 服务按 URL 外挂
+        batch=BATCH_THIRD,
+        entry_names=("「语音对话」右键开关、全局快捷键、设置页「语音对话」",),
+    ),
     # ============================================================ 第三批：智能
     # AI 对话 chat —— ENTRY-INVENTORY §AI 对话
     #   菜单：registry.py:303（chat）

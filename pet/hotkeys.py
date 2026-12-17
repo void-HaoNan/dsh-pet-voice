@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """进程级全局快捷键服务：``RegisterHotKey`` → ``WM_HOTKEY`` → 回调。
 
-三个动作用户可各绑一个组合键（默认**都不绑**，行为与加这个功能之前逐位相同）：
+四个动作用户可各绑一个组合键（默认**都不绑**，行为与加这个功能之前逐位相同）：
 
 ===============  ============================================  ==========================
 动作             落在哪个既有入口                                备注
@@ -10,6 +10,10 @@
 ``look_screen``  ``OverlayShell.look_at_screen(sprite=None)``   右键「看看屏幕」；``None`` = 主宠
 ``screen_capture`` ``OverlayShell.on_screen_capture``           右键「截图提问」同一条
 ===============  ============================================  ==========================
+
+语音对话（``voice_chat_toggle``）是第四个动作：入口是 ``AppShell.toggle_voice_chat_mode``，
+与右键「语音对话」开关同一条；模块停用时它**不注册**（``AppShell._apply_global_hotkeys``
+按模块激活剔除，见 ``pet/features.py`` 的三层门控）。
 
 纪律：
 
@@ -43,6 +47,7 @@ ACTIONS: dict[str, str] = {
     "open_chat": "hotkey_open_chat",
     "look_screen": "hotkey_look_screen",
     "screen_capture": "hotkey_screen_capture",
+    "voice_chat_toggle": "hotkey_voice_chat",
 }
 
 #: 动作的中文名（日志/提示用）
@@ -50,6 +55,7 @@ ACTION_LABELS: dict[str, str] = {
     "open_chat": "AI 对话",
     "look_screen": "看看屏幕",
     "screen_capture": "截图提问",
+    "voice_chat_toggle": "语音对话",
 }
 
 #: 注册 id 基址（进程内唯一即可；不与 Windows 预定义热键冲突）

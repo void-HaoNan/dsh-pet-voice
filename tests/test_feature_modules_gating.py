@@ -609,8 +609,9 @@ def test_freeze_for_settings_process_reads_global_config(tmp_path):
     raw = json.loads(main_cfg.path.read_text(encoding="utf-8"))
     raw.pop("feature_activation")
     main_cfg.path.write_text(json.dumps(raw), encoding="utf-8")
+    # 未判定的安装：迁移基线全激活；不在基线里的新模块（voice_chat）默认关
     fa.freeze_for_settings_process(main_cfg)
-    assert all(fa.is_active(fid) for fid in FEATURES)
+    assert all(fa.is_active(fid) is (fid in MIGRATION_BASELINE) for fid in FEATURES)
 
 
 # ---------------------------------------------------------------- 期 3a：voice 模块
@@ -2277,6 +2278,153 @@ def test_cross_screen_allowed_follows_module(tmp_path):
     assert _mk()._cross_screen_allowed is False
     fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     assert _mk()._cross_screen_allowed is True
+
+
+# ---------------------------------------------------------------- 第三批：voice_chat（语音对话）
+def _freeze_with_voice_chat():
+    """全激活 + voice_chat。
+
+    它**刻意不进** ``MIGRATION_BASELINE``（老版本里不存在的能力，升级后默认关），
+    所以 ``_freeze_all_but`` 那套基线集合永远不含它——激活态得显式追加。
+    """
+    assert "voice_chat" not in MIGRATION_BASELINE
+    fa.freeze_snapshot_for_tests([*MIGRATION_BASELINE, "voice_chat"])
+
+
+def test_voice_chat_menu_action_absent_when_inactive():
+    """不出现：模块停用（或硬依赖 chat 未满足）时动作从可用集剔除，默认布局不渲染。"""
+    from pet.context_menus.registry import MENU_ACTIONS
+    from pet.features import feature_for_action
+    from pet.menu_layout import resolve_menu_layout
+
+    pet = _FakePet()
+    # 数据对账：清单动作 == 注册表动作 == 默认模板叶子。三者漂移就是
+    # 「模块停了但某条动作还在菜单里」。
+    assert FEATURES["voice_chat"].menu_action_ids == ("voice_chat_toggle",)
+    assert feature_for_action("voice_chat_toggle") == "voice_chat"
+    assert "voice_chat_toggle" in MENU_ACTIONS.ids
+    template = _default_template()
+    nodes = {node.get("id"): node for node in template["nodes"]}
+    # 默认不上菜单（与报时/节日同口径），用户在菜单编辑器里自行加回
+    assert nodes["voice_chat_toggle"]["visible"] is False
+    assert nodes["voice_chat_toggle"]["section"] == "tools"
+
+    assert "voice_chat_toggle" in MENU_ACTIONS.available_ids(pet)  # 未冻结：全在
+    _freeze_all_but("voice_chat")
+    ids = MENU_ACTIONS.available_ids(pet)
+    assert "voice_chat_toggle" not in ids
+    assert "modern_settings" in ids and "quit" in ids  # 核心动作不受门控
+
+    result = resolve_menu_layout(
+        template,
+        registered_actions=MENU_ACTIONS.ids,
+        available_actions=ids,
+    )
+    assert "voice_chat_toggle" not in {node.get("id") for node in result.nodes}
+
+    # 硬依赖 chat：只勾 voice_chat 时被依赖求解 blocked，勾齐才回到可用集
+    fa.freeze_snapshot_for_tests(["voice_chat"])
+    assert "voice_chat_toggle" not in MENU_ACTIONS.available_ids(pet)
+    fa.freeze_snapshot_for_tests(["voice_chat", "chat"])
+    assert "voice_chat_toggle" in MENU_ACTIONS.available_ids(pet)
+
+
+def test_voice_chat_toggle_item_flips_label_and_calls_back():
+    """开关项接线：配置开 →「关闭语音对话」，配置关 →「启用语音对话」，点击回宿主回调。"""
+    from PySide6.QtWidgets import QMenu
+
+    from pet.context_menus.registry import MENU_ACTIONS
+
+    _qapp()
+
+    class _TogglePet(_FakePet):
+        def __init__(self, enabled: bool):
+            self.cfg = _cfg_obj(voice_chat_enabled=enabled)
+            self.toggled = 0
+
+        def on_toggle_voice_chat(self):
+            self.toggled += 1
+
+    spec = MENU_ACTIONS._specs["voice_chat_toggle"]
+    for enabled, label in ((False, "启用语音对话"), (True, "关闭语音对话")):
+        pet = _TogglePet(enabled)
+        menu = QMenu()
+        try:
+            action = spec.build(menu, pet)
+            assert action.text() == label
+            action.trigger()
+            assert pet.toggled == 1
+        finally:
+            menu.deleteLater()
+            _qapp().processEvents()
+
+
+def test_voice_chat_hotkey_not_registered_when_inactive():
+    """不启动：模块停用时热键既不进绑定表也不进回调表（apply 是全量重设，顺带注销旧键）。
+
+    voice_chat 不重复实现热键：动作与绑定键都登记在 ``pet/hotkeys.py``，注册落点
+    仍是 ``AppShell._apply_global_hotkeys``——那里的 by-module 剔除是这条用例的闸。
+    """
+    import pet.app as app_mod
+    from pet.hotkeys import ACTIONS, ACTION_LABELS
+
+    assert ACTIONS["voice_chat_toggle"] == "hotkey_voice_chat"
+    assert ACTION_LABELS["voice_chat_toggle"]
+    assert "hotkey_voice_chat" in FEATURES["voice_chat"].config_keys
+
+    service = _FakeHotkeyService()
+    shell = _hotkey_shell(_cfg_obj(
+        hotkey_open_chat="ctrl+alt+c",
+        hotkey_voice_chat="ctrl+alt+v",
+    ), service)
+
+    _freeze_all_but("voice_chat")
+    app_mod.AppShell._apply_global_hotkeys(shell)
+    bindings, callbacks = service.calls[-1]
+    assert "voice_chat_toggle" not in bindings
+    assert "voice_chat_toggle" not in callbacks
+
+    _freeze_with_voice_chat()
+    app_mod.AppShell._apply_global_hotkeys(shell)
+    bindings, callbacks = service.calls[-1]
+    assert bindings["voice_chat_toggle"] == "ctrl+alt+v"
+    assert callable(callbacks["voice_chat_toggle"])
+
+
+def test_voice_chat_never_written_back(tmp_path, monkeypatch):
+    """不写回：① 布局解析不把 voice_chat 节点回写模板；② 保存链不写 voice_chat_* 键。"""
+    import json
+    from pathlib import Path
+
+    from pet.context_menus.registry import MENU_ACTIONS
+    from pet.menu_layout import resolve_menu_layout
+
+    template_path = (
+        Path(__file__).resolve().parent.parent
+        / "pet/menu_templates/modern-default-v1.json"
+    )
+    raw = template_path.read_text(encoding="utf-8")
+    template = json.loads(raw)
+    _freeze_all_but("voice_chat")
+    resolve_menu_layout(
+        template,
+        registered_actions=MENU_ACTIONS.ids,
+        available_actions=MENU_ACTIONS.available_ids(_FakePet()),
+    )
+    # 写回禁令：传进去的布局一个字节都不许动，模板文件也不许被改
+    assert template == json.loads(raw)
+    assert template_path.read_text(encoding="utf-8") == raw
+
+    _freeze_all_but("voice_chat")
+    app, dlg = _build_dialog(tmp_path, monkeypatch)
+    try:
+        writes = _write_keys(dlg, monkeypatch)
+        assert dlg._write_config()
+        assert not [k for k in writes if k.startswith("voice_chat")]
+        assert "hotkey_voice_chat" not in writes
+    finally:
+        dlg.close()
+        app.processEvents()
 
 
 # ---------------------------------------------------------------- 归属守卫（可维护性合同）

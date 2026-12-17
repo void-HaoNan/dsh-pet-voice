@@ -36,6 +36,7 @@ def test_modern_default_v1_has_compact_root_and_safety_actions():
         "weather_cities",
         "voice_chime_now",
         "voice_chime_toggle",
+        "voice_chat_toggle",
         "festival_now",
         "festival_toggle",
         "divination_draw",
@@ -1092,6 +1093,7 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
         # 拼小分组——那样页面容器会散架、分组标题会丢。
         assert section_titles == [
             "语音报时",
+            "语音对话",
             "何时提醒",
             "提醒哪些日子",
             "怎么提醒",

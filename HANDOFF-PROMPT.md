@@ -303,3 +303,7 @@ Amadeus 本机 deepseek-flash 档实际生效的是①②④⑤⑥（投机 LLM 
 - 并行纪律：文件集互斥（越界即停并报告）；**子代理不 git commit/切分支**（主代理集中提交）；
   只跑聚焦测试（QT_QPA_PLATFORM=offscreen）+ 本文件 ruff；测试先行红→绿；中文注释/文档随代码。
 - 批末：一次总门禁（offscreen+干净 APPDATA+脱离会话树）→ 用户实机验收（气泡/热键/菜单/设置改配）→ PR 报告 → 合并推送。
+- **进展（09:30）**：A–G 七子代理全部交付 + 主代理 factory/气泡缝/三处守卫同步完成；聚焦大复跑 525+44 例绿、
+  ruff 全绿；截图证据 3 张 + 两态探针 PROBE OK；验收报告 `docs/ACCEPTANCE-VOICE-PHASE5-6-2026-12-17.md`
+  （我验收→用户复验对照表）+ PR 报告已登记 INDEX。批末总门禁 09:26 启动（.scratch/stage56/pytest-full.log）。
+  用户授权完全自动化（09:00 指令）：我先行验收贴证据，用户回来逐项复验（实机 GUI 出声/气泡/热键留用户）。

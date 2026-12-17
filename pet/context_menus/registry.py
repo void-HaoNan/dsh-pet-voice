@@ -93,6 +93,7 @@ ACTION_LABELS = {
     "quiet_mode": "免打扰",
     "weather": "查看天气", "weather_cities": "天气城市",
     "network_info": "网络信息",
+    "voice_chat_toggle": "语音对话",
     "modern_settings": "桌宠设置", "quit": "退出",
 }
 
@@ -125,6 +126,7 @@ ACTION_ICONS = {
     "network_info": "web",
     "modern_settings": "settings", "quit": "quit",
     "voice_chime_now": "chat", "voice_chime_toggle": "chat",
+    "voice_chat_toggle": "chat",
     "divination_draw": "todo",
     "festival_now": "todo", "festival_toggle": "todo",
 }
@@ -251,6 +253,11 @@ _build_voice_chime_toggle = _flag_toggle_spec(
 _build_festival_toggle = _flag_toggle_spec(
     "festival_reminder_enabled", "关闭节日提醒", "启用节日提醒", "todo",
     "on_toggle_festival",
+)
+
+_build_voice_chat_toggle = _flag_toggle_spec(
+    "voice_chat_enabled", "关闭语音对话", "启用语音对话", "chat",
+    "on_toggle_voice_chat",
 )
 
 
@@ -387,6 +394,11 @@ class MenuActionRegistry:
             ),
             "voice_chime_toggle": MenuActionSpec(
                 _build_voice_chime_toggle, _callback_available("on_toggle_voice_chime")
+            ),
+            # 语音对话：模块停用时由功能投影剔除（features.voice_chat）；
+            # 宿主没接 on_toggle_voice_chat 时按能力不可用隐藏。
+            "voice_chat_toggle": MenuActionSpec(
+                _build_voice_chat_toggle, _callback_available("on_toggle_voice_chat")
             ),
             "festival_now": MenuActionSpec(
                 _build_festival_now, _callback_available("on_festival_now")

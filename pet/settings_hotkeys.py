@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""设置页「互动 · 快捷键」：三个动作的**系统级**热键录入。
+"""设置页「互动 · 快捷键」：四个动作的**系统级**热键录入。
 
-三个动作与右键菜单同名同实现（不复制行为，只换触发方式）：
+动作与右键菜单同名同实现（不复制行为，只换触发方式）：
 
 - AI 对话 → ``PetInstance.open_chat``
 - 看看屏幕 → ``OverlayShell.look_at_screen``
 - 截图提问 → ``OverlayShell.on_screen_capture``
+- 语音对话 → ``AppShell.toggle_voice_chat_mode``（模块停用时不注册）
 
 三条纪律：
 
@@ -32,6 +33,7 @@ _ACTION_HINTS = {
     "open_chat": "在任意程序前台时按这个组合键，直接打开 AI 对话窗口。",
     "look_screen": "按一下就让它看一眼当前屏幕并说说看到了什么。",
     "screen_capture": "按一下进入截图提问（框选区域后发给模型）。",
+    "voice_chat_toggle": "按一下开关麦克风实时对话（与右键「语音对话」同一条）。",
 }
 
 #: 占用说明（只在支持全局热键的平台上拼进 hint）。

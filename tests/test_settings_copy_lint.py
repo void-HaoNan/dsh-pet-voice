@@ -57,6 +57,12 @@ _ROW_WHITELIST: dict[str, frozenset[str]] = {
     # 全局快捷键：行标题必须**与右键菜单项「AI 对话」逐字一致**——用户在菜单上看到
     # 的就是这个名字，换成「对话」反而对不上号（这是外部契约，不是内部代号）。
     "hotkey_open_chat": frozenset({"AI"}),
+    # 语音对话（2026-12-17）：音色 ID 是用户去火山控制台拿来的标识符，是他要填的对象本身；
+    # GPT-SoVITS 是用户另装的外部产品名（安装指引同名），不是内部代号——权重/地址行必须
+    # 带产品名用户才对得上号。
+    "voice_chat_tts_voice": frozenset({"ID"}),
+    "voice_chat_tts_url": frozenset({"GPT"}),
+    "voice_chat_tts_model_gpt": frozenset({"GPT"}),
     # 注（2026-10-14）：`voice_chime_custom_times` / `festival_reminder_times` /
     # `voice_chime_voice` / `festival_custom_quotes_west` 四条豁免已随文案重写而失效
     # ——新文案不再出现 HH/MM、API、KJV 这些 token，所以按本文件「白名单不是垃圾桶」

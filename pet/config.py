@@ -869,6 +869,48 @@ def _clean_game_fps_process(value) -> str:
     return cleaned
 
 
+# --------------------------------------------------- 实时语音对话（蓝图 §5.1）
+# 语音对话的取向全部是**全局**偏好（麦克风/播放设备/后端/端点参数只有一份），
+# 因此归一化也放在这一层：手改 config.json 写进的脏值不许让 Config() 构造抛异常
+# （构造失败 = 主程序与独立设置页都起不来）。
+
+VOICE_CHAT_ASR_BACKENDS = ("qwen3", "whisper", "doubao_cloud")
+VOICE_CHAT_TTS_BACKENDS = ("gpt_sovits", "doubao_cloud")
+VOICE_CHAT_DANMAKU_PLATFORMS = ("off", "bili", "douyin")
+
+#: 端点参数区间（毫秒 / RMS 能量）。上限不是调优值，而是"手改出 1e9 也不至于
+#: 让端点永远判不出来"的护栏；默认值与 pet/voice_chat/service.py 的构造默认一致。
+VOICE_CHAT_ENDPOINT_MAX_MS = 10000
+VOICE_CHAT_ENDPOINT_MAX_RMS = 32768
+#: 弹幕批处理窗口 / 冷却上限：同样只做护栏（方向文档 §6 的相关性筛选+限流）。
+VOICE_CHAT_DANMAKU_MAX_WINDOW_MS = 60000
+VOICE_CHAT_DANMAKU_MAX_COOLDOWN_MS = 600000
+#: 设备序号上限：waveOut / 采集设备的序号远小于这个值，越界只可能是脏数据。
+VOICE_CHAT_DEVICE_MAX_INDEX = 1024
+
+
+def _clean_voice_chat_text(value, maximum: int = 500) -> str:
+    """语音对话/弹幕文本键：只收字符串、去首尾空白、按字段上限截断。
+
+    非字符串一律 ``""``（= 没填）：列表/字典的 stringify 结果既没有意义，
+    也会把脏值带进消费方的 URL/路径解析。
+    """
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:maximum]
+
+
+def _clean_voice_chat_choice(value, allowed, default: str) -> str:
+    """枚举键归一化：``str()`` 必须在前（list/dict 直判成员会抛 unhashable）。"""
+    choice = str(value or "").strip().lower()
+    return choice if choice in allowed else default
+
+
+def _clean_voice_chat_language(value) -> str:
+    """语言码：空/非字符串回 ``zh``（本项目的既定对话语言）。"""
+    return _clean_voice_chat_text(value, 16).lower() or "zh"
+
+
 def _clean_character_profiles(value) -> dict:
     """角色档案：当前先承载 click_talk_bindings，后续可扩展头像/人设字段。"""
     if not isinstance(value, dict):
@@ -1325,6 +1367,44 @@ class Config:
             "voice_chime_sapi_rate": 0,  # SAPI5 语速 −10..10（0 为系统默认）
             "voice_chime_doubao_speaker": "zh_female_peiqi_uranus_bigtts",  # 豆包 2.0 音色
             "voice_chime_doubao_pitch": 15,  # 豆包本地变调百分比（0–30）
+            # —— 实时语音对话 + 直播弹幕（蓝图 §5.1；全部**进程级全局键**）——
+            # 麦克风、播放设备、后端与端点参数都只有一份，不随每宠不同（不进
+            # PER_SLOT_SETTING_KEYS：每宠各存一份就是双真值）。
+            # 总开关默认关：主动打扰型能力，与 voice_chime_enabled 同口径。
+            "voice_chat_enabled": False,
+            # 默认后端 = 豆包云：本机不保证装了本地 GPT-SoVITS / Qwen3-ASR，
+            # 默认值不能指向一个没在跑的服务（本机有显卡时由性能探测推荐本地，
+            # 用户可在设置里覆盖）。
+            "voice_chat_asr_backend": "doubao_cloud",  # qwen3 / whisper / doubao_cloud
+            "voice_chat_asr_url": "",  # 本地 ASR 服务地址（空 = 后端自己的默认地址）
+            "voice_chat_asr_language": "zh",  # 转写语言
+            "voice_chat_tts_backend": "doubao_cloud",  # gpt_sovits / doubao_cloud
+            # GPT-SoVITS api_v2.py 的默认端口（蓝图 §3.5）
+            "voice_chat_tts_url": "http://127.0.0.1:9880",
+            "voice_chat_tts_model_gpt": "",  # GPT 权重路径（空 = 未配置）
+            "voice_chat_tts_model_sovits": "",  # SoVITS 权重路径（空 = 未配置）
+            "voice_chat_tts_ref_audio": "",  # 参考音频路径（空 = 未配置）
+            "voice_chat_tts_ref_text": "",  # 参考音频对应的文本
+            "voice_chat_tts_language": "zh",  # 合成语言
+            "voice_chat_tts_voice": "",  # 豆包云音色 id（空 = 后端默认音色）
+            # -1 = 系统默认设备（不绑定具体设备序号，换机器/换耳机不用改配置）
+            "voice_chat_input_device": -1,
+            "voice_chat_output_device": -1,
+            "voice_chat_interrupt_enabled": True,  # 用户开口打断播放（barge-in）
+            "voice_chat_bubble_enabled": True,  # 回复同时上气泡
+            # 能量端点：短静音（推测句末）/ 长静音（确认句末）/ RMS 阈值。
+            # 默认值与 pet/voice_chat/service.py 的构造默认一致（160/450/300）。
+            "voice_chat_endpoint_short_ms": 160,
+            "voice_chat_endpoint_long_ms": 450,
+            "voice_chat_endpoint_rms": 300,
+            # —— 直播弹幕（与麦克风同级的第二路输入；蓝图 §5.1）——
+            # cookie 属敏感信息：走 keyring（secret_ref voice_chat/danmaku_cookie），
+            # **不进 config.json**，与云密钥同一纪律。
+            "voice_chat_danmaku_enabled": False,
+            "voice_chat_danmaku_platform": "off",  # off / bili / douyin
+            "voice_chat_danmaku_room_id": "",  # 直播间号（平台内标识）
+            "voice_chat_danmaku_batch_window_ms": 2000,  # 批处理聚合窗口
+            "voice_chat_danmaku_cooldown_ms": 3000,  # 弹幕回复冷却（限流）
             # 节日提醒（农历/24 节气/西方节日；命中当日用气泡告知并附氛围匹配文案）。
             # 总开关默认关闭：属"主动打扰"型功能，升级后不应突然冒出来，由用户显式开启。
             "festival_reminder_enabled": False,  # 节日提醒总开关
@@ -1365,6 +1445,8 @@ class Config:
             "hotkey_open_chat": "",
             "hotkey_look_screen": "",
             "hotkey_screen_capture": "",
+            # 实时语音对话开关（动作键 voice_chat_toggle，见 pet/hotkeys.py 的 ACTIONS）
+            "hotkey_voice_chat": "",
             "weather_enabled": True,  # 天气功能总开关
             "weather_city": "",  # 当前城市（空 = 还没选，菜单会引导去添加）
             "weather_city_list": [],  # 城市清单（全局，上限 12，见 weather.MAX_CITIES）
@@ -1618,6 +1700,31 @@ class Config:
             "voice_chime_sapi_rate",
             "voice_chime_doubao_speaker",
             "voice_chime_doubao_pitch",
+            # 实时语音对话 + 直播弹幕（蓝图 §5.1；进程级全局键）
+            "voice_chat_enabled",
+            "voice_chat_asr_backend",
+            "voice_chat_asr_url",
+            "voice_chat_asr_language",
+            "voice_chat_tts_backend",
+            "voice_chat_tts_url",
+            "voice_chat_tts_model_gpt",
+            "voice_chat_tts_model_sovits",
+            "voice_chat_tts_ref_audio",
+            "voice_chat_tts_ref_text",
+            "voice_chat_tts_language",
+            "voice_chat_tts_voice",
+            "voice_chat_input_device",
+            "voice_chat_output_device",
+            "voice_chat_interrupt_enabled",
+            "voice_chat_bubble_enabled",
+            "voice_chat_endpoint_short_ms",
+            "voice_chat_endpoint_long_ms",
+            "voice_chat_endpoint_rms",
+            "voice_chat_danmaku_enabled",
+            "voice_chat_danmaku_platform",
+            "voice_chat_danmaku_room_id",
+            "voice_chat_danmaku_batch_window_ms",
+            "voice_chat_danmaku_cooldown_ms",
             "festival_reminder_enabled",
             "festival_reminder_cn",
             "festival_reminder_solar_terms",
@@ -1665,6 +1772,7 @@ class Config:
             "hotkey_open_chat",
             "hotkey_look_screen",
             "hotkey_screen_capture",
+            "hotkey_voice_chat",
             "feature_activation",
         ):
             if key not in raw:
@@ -1988,7 +2096,7 @@ class Config:
         # 归一化放在这里而不是只靠设置页，是因为配置文件可能被手改。
         from . import hotkey_spec as _hotkey_spec
         for _hotkey_key in ("hotkey_open_chat", "hotkey_look_screen",
-                            "hotkey_screen_capture"):
+                            "hotkey_screen_capture", "hotkey_voice_chat"):
             self.data[_hotkey_key] = _hotkey_spec.normalize(self.data.get(_hotkey_key))
         # 枚举键必须先 str() 再判成员：直接 `x not in {...}` 遇到 list/dict 抛
         # TypeError: unhashable type（json 合法脏值），Config() 构造失败 → 启动崩、
@@ -2050,6 +2158,67 @@ class Config:
         self.data["todo_reminder_enabled"] = _bool_or_default(self.data.get("todo_reminder_enabled"), True)
         self.data["todo_reminder_lead_minutes"] = int(_float_or_default(self.data.get("todo_reminder_lead_minutes"), 5.0, 0.0, 60.0))
         self.data["todo_reminder_speak"] = _bool_or_default(self.data.get("todo_reminder_speak"), False)
+        # 实时语音对话 + 直播弹幕（蓝图 §5.1）：布尔同规防字符串布尔误开；
+        # 枚举先 str() 再判成员（list/dict 脏值不抛 unhashable）；文本只收字符串；
+        # 端点/批处理窗口/冷却夹进护栏区间；设备 -1 = 系统默认（负数/脏值一律 -1）。
+        self.data["voice_chat_enabled"] = _bool_or_default(
+            self.data.get("voice_chat_enabled"), False)
+        self.data["voice_chat_asr_backend"] = _clean_voice_chat_choice(
+            self.data.get("voice_chat_asr_backend"),
+            VOICE_CHAT_ASR_BACKENDS, "doubao_cloud")
+        self.data["voice_chat_tts_backend"] = _clean_voice_chat_choice(
+            self.data.get("voice_chat_tts_backend"),
+            VOICE_CHAT_TTS_BACKENDS, "doubao_cloud")
+        self.data["voice_chat_asr_url"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_asr_url"))
+        self.data["voice_chat_asr_language"] = _clean_voice_chat_language(
+            self.data.get("voice_chat_asr_language"))
+        self.data["voice_chat_tts_url"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_tts_url"), 300)
+        self.data["voice_chat_tts_model_gpt"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_tts_model_gpt"))
+        self.data["voice_chat_tts_model_sovits"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_tts_model_sovits"))
+        self.data["voice_chat_tts_ref_audio"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_tts_ref_audio"))
+        self.data["voice_chat_tts_ref_text"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_tts_ref_text"), 2000)
+        self.data["voice_chat_tts_language"] = _clean_voice_chat_language(
+            self.data.get("voice_chat_tts_language"))
+        self.data["voice_chat_tts_voice"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_tts_voice"), 120)
+        self.data["voice_chat_input_device"] = int(_float_or_default(
+            self.data.get("voice_chat_input_device"), -1.0, -1.0,
+            VOICE_CHAT_DEVICE_MAX_INDEX))
+        self.data["voice_chat_output_device"] = int(_float_or_default(
+            self.data.get("voice_chat_output_device"), -1.0, -1.0,
+            VOICE_CHAT_DEVICE_MAX_INDEX))
+        self.data["voice_chat_interrupt_enabled"] = _bool_or_default(
+            self.data.get("voice_chat_interrupt_enabled"), True)
+        self.data["voice_chat_bubble_enabled"] = _bool_or_default(
+            self.data.get("voice_chat_bubble_enabled"), True)
+        self.data["voice_chat_endpoint_short_ms"] = int(_float_or_default(
+            self.data.get("voice_chat_endpoint_short_ms"), 160.0, 0.0,
+            VOICE_CHAT_ENDPOINT_MAX_MS))
+        self.data["voice_chat_endpoint_long_ms"] = int(_float_or_default(
+            self.data.get("voice_chat_endpoint_long_ms"), 450.0, 0.0,
+            VOICE_CHAT_ENDPOINT_MAX_MS))
+        self.data["voice_chat_endpoint_rms"] = int(_float_or_default(
+            self.data.get("voice_chat_endpoint_rms"), 300.0, 0.0,
+            VOICE_CHAT_ENDPOINT_MAX_RMS))
+        self.data["voice_chat_danmaku_enabled"] = _bool_or_default(
+            self.data.get("voice_chat_danmaku_enabled"), False)
+        self.data["voice_chat_danmaku_platform"] = _clean_voice_chat_choice(
+            self.data.get("voice_chat_danmaku_platform"),
+            VOICE_CHAT_DANMAKU_PLATFORMS, "off")
+        self.data["voice_chat_danmaku_room_id"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_danmaku_room_id"), 64)
+        self.data["voice_chat_danmaku_batch_window_ms"] = int(_float_or_default(
+            self.data.get("voice_chat_danmaku_batch_window_ms"), 2000.0, 0.0,
+            VOICE_CHAT_DANMAKU_MAX_WINDOW_MS))
+        self.data["voice_chat_danmaku_cooldown_ms"] = int(_float_or_default(
+            self.data.get("voice_chat_danmaku_cooldown_ms"), 3000.0, 0.0,
+            VOICE_CHAT_DANMAKU_MAX_COOLDOWN_MS))
         # 免打扰（issue #208）：默认时长归一到一个合法档位（手改成 7 分钟不该让
         # 菜单里一个勾选项都对不上）；布尔键同族同规，防手改字符串布尔误开。
         self.data["quiet_minutes_default"] = normalize_quiet_minutes(
@@ -2272,6 +2441,27 @@ class Config:
             "todo_reminder_enabled",
             "todo_reminder_lead_minutes",
             "todo_reminder_speak",
+            # 实时语音对话 + 直播弹幕：布尔/枚举/数值/设备/热键需要归一化（freetext
+            # 的 URL/路径/参考文本没有可归一的东西，不进这个触发集合）。
+            "voice_chat_enabled",
+            "voice_chat_asr_backend",
+            "voice_chat_asr_language",
+            "voice_chat_tts_backend",
+            "voice_chat_tts_language",
+            "voice_chat_tts_voice",
+            "voice_chat_input_device",
+            "voice_chat_output_device",
+            "voice_chat_interrupt_enabled",
+            "voice_chat_bubble_enabled",
+            "voice_chat_endpoint_short_ms",
+            "voice_chat_endpoint_long_ms",
+            "voice_chat_endpoint_rms",
+            "hotkey_voice_chat",
+            "voice_chat_danmaku_enabled",
+            "voice_chat_danmaku_platform",
+            "voice_chat_danmaku_room_id",
+            "voice_chat_danmaku_batch_window_ms",
+            "voice_chat_danmaku_cooldown_ms",
             "quiet_minutes_default",
             "quiet_also_on_fullscreen",
             "music_sing_enabled",

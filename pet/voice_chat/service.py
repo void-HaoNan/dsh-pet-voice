@@ -63,7 +63,7 @@ class VoiceChatService:
                  asr_key: str = "", mic_device: int | None = None,
                  rms_threshold: float = 300.0, short_ms: int = 160, long_ms: int = 450,
                  barge_in_factor: float = 3.0, barge_in_trigger_ms: int = 200,
-                 barge_in_tail_guard_ms: int = 300,
+                 barge_in_tail_guard_ms: int = 300, barge_in_enabled: bool = True,
                  system_prompt: str = DEFAULT_SYSTEM_PROMPT, log=print):
         self._chat = chat_service
         self._config = provider_config
@@ -101,6 +101,10 @@ class VoiceChatService:
                                       playback_factor=barge_in_factor,
                                       trigger_ms=barge_in_trigger_ms,
                                       tail_guard_ms=barge_in_tail_guard_ms)
+        self._barge_enabled = bool(barge_in_enabled)
+        #: 宿主注入的气泡缝（可选属性，蓝图 §3.7）：逐句上屏 / 打断收气泡
+        self.on_sentence = None
+        self.on_interrupt = None
         self._timer = None
         self._turn_t0 = None
         self.first_audio_at = None
@@ -190,9 +194,10 @@ class VoiceChatService:
                 continue
             # 播放期：barge-in 检测先行；guarding（播放中/尾 guard）屏蔽常规端点/ASR，
             # 防宠物自声开 ASR/触发投机 LLM（自激）
-            if self._barge.feed(frame, playback_active=self._playing.is_set()):
+            if self._barge_enabled and self._barge.feed(
+                    frame, playback_active=self._playing.is_set()):
                 self._interrupt_playback()
-            if not self._barge.guarding:
+            if not self._barge_enabled or not self._barge.guarding:
                 for event in self._det.feed(frame):
                     self._on_endpoint(event)
                 if self._asr_connecting:
@@ -281,6 +286,11 @@ class VoiceChatService:
         self._det.reset(speaking=True)
         self._barge.reset()
         self._rearm_asr_async()
+        if self.on_interrupt is not None:
+            try:
+                self.on_interrupt()
+            except Exception:
+                pass
         self._log("[voice] barge-in：已打断播放，转听")
 
     def _rearm_asr_async(self):
@@ -399,6 +409,11 @@ class VoiceChatService:
         cleaned = clean_for_speech(sentence)
         if cleaned:
             self._sentences.put((self._generation, cleaned))
+            if self.on_sentence is not None:
+                try:
+                    self.on_sentence(cleaned)
+                except Exception:
+                    pass  # 气泡失败不破坏出声链路
 
     # ---- 播放线程 ----
     def _play_loop(self):

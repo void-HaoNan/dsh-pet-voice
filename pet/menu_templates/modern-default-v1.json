@@ -72,6 +72,7 @@
     {"type": "action", "id": "weather_cities", "visible": true, "section": "tools"},
     {"type": "action", "id": "voice_chime_now", "visible": false, "section": "tools"},
     {"type": "action", "id": "voice_chime_toggle", "visible": false, "section": "tools"},
+    {"type": "action", "id": "voice_chat_toggle", "visible": false, "section": "tools"},
     {"type": "action", "id": "festival_now", "visible": false, "section": "tools"},
     {"type": "action", "id": "festival_toggle", "visible": false, "section": "tools"}, {"type": "action", "id": "divination_draw", "visible": true, "section": "tools"},
     {"type": "separator", "id": "default.separator-tools", "visible": true},

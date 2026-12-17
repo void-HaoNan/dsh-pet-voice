@@ -1022,6 +1022,14 @@ class ModernSettingsDialog(QDialog):
 
             self.festival_page = FestivalSettingsPage(self.config, self)
 
+        # 语音对话设置页（行在 _rebuild_domain_navigation 中拾入「语音」总域）
+        # 模块未激活：整页不构造（不挂载、不写回；「语音」域只剩报时/节日组）
+        self.voice_chat_page = None
+        if _fa.is_active("voice_chat"):
+            from .voice_chat.settings_page import VoiceChatSettingsPage
+
+            self.voice_chat_page = VoiceChatSettingsPage(self.config, self)
+
         # 更新页是命令/状态面板，不写入 Config；它与常规域同级，便于从菜单
         # 和设置窗口进入同一套检查、下载、校验、安装流程。
         self.update_page = UpdatePage(
@@ -2076,6 +2084,13 @@ class ModernSettingsDialog(QDialog):
             if self.voice_chime_page is not None else []
         )
         claimed.update(voice_chime_rows)
+        # 语音对话的行同样在这里登记：搬进「语音」域之前它们属于本页，
+        # 不登记就会掉进「待分类（开发期）」。
+        voice_chat_rows = (
+            list(self.voice_chat_page.findChildren(SettingRow))
+            if self.voice_chat_page is not None else []
+        )
+        claimed.update(voice_chat_rows)
         # 节日提醒的行**也要在这里登记**：本页的行从构造起就挂在自己的持有容器里
         # （无父的 SettingRow 一旦 setVisible 就是个顶层窗口，用户会看到无标题小窗闪
         # ——上游 #261 修的就是这个），因此 findChildren 现在取得到它们。不登记就会
@@ -2149,13 +2164,16 @@ class ModernSettingsDialog(QDialog):
         # 准入记录）。故这里不用 page_content，自己起一层容器。
         # 语音与节日两个模块都未激活：域内容 None（侧栏整域自动隐藏）。
         voice = None
-        if self.voice_chime_page is not None or self.festival_page is not None:
+        if (self.voice_chime_page is not None or self.festival_page is not None
+                or self.voice_chat_page is not None):
             voice = QWidget(self)
             voice_layout = QVBoxLayout(voice)
             voice_layout.setContentsMargins(0, 0, 0, 0)
             voice_layout.setSpacing(18)
             if voice_chime_rows:
                 voice_layout.addWidget(SettingsSection("语音报时", voice_chime_rows, voice))
+            if voice_chat_rows:
+                voice_layout.addWidget(SettingsSection("语音对话", voice_chat_rows, voice))
             if self.festival_page is not None:
                 voice_layout.addWidget(self.festival_page.build_domain_page(voice))
             voice_layout.addStretch(1)
@@ -2565,6 +2583,9 @@ class ModernSettingsDialog(QDialog):
         # 节日提醒设置页写回（仅写 festival_reminder_* / festival_custom_* 10 键）
         if self.festival_page is not None:
             self.festival_page.apply_to_config()
+        # 语音对话设置页写回（仅 voice_chat_* 平铺键；云密钥进钥匙串不进 config）
+        if _fa.is_active("voice_chat") and self.voice_chat_page is not None:
+            self.voice_chat_page.apply_to_config()
         self.config.set(
             "context_menu_appearance",
             {

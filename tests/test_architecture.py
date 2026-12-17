@@ -307,7 +307,11 @@ WINDOW_PY_LINE_BUDGET = 4671
 # 按文件约定只随实测校准，不为达标压行（拆分仍是待办）。
 # 2026-10-22 上调到 2722：AI 域新增「场景扮演」组的一行 claim（roleplay_enabled /
 # roleplay_scene），行本体在 _AiSettingsPage。实测 2722。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2722  # 2026-10-22：场景扮演组 claim 一行
+# 2026-12-17 上调到 2743：期 5-6 新增「语音对话」设置页。**页面本体在
+# pet/voice_chat/settings_page.py**，本文件净 +21 只有三段接线（激活闸下构造页、
+# 语音域 claim 行 + SettingsSection、_write_config 闸下 apply_to_config）。
+# 实测 2743。
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2743  # 2026-12-17：语音对话页三段接线
 
 
 def _read(name: str) -> str:

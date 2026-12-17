@@ -6,7 +6,8 @@ seam 是真实的 ``ModernSettingsDialog`` + 真实 ``Config``（tmp_path 落盘
 
 覆盖（对应 docs/SETTINGS-CHANGE-GATES.md 准出）：
 
-- 页面装配：16 张功能卡、按 features 分组的 5 个分组、侧栏「功能」在「桌面组件」之后；
+- 页面装配：17 张功能卡（含不进迁移基线的 voice_chat）、按 features 分组的 5 个分组、
+  侧栏「功能」在「桌面组件」之后；
 - staged 语义：开关只改内存 pending 集，**不落盘**；
 - ``write_to_config``：有改动才 ``config.set``、未改动不碰配置（不触发无谓写盘）；
 - 「全部关闭」→ 保存后盘上 ``enabled=[]``（合法空集，不回退成全激活）；
@@ -27,7 +28,12 @@ from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 import pet.modern_settings_dialog as settings_mod  # noqa: E402
 from pet.config import Config  # noqa: E402
 from pet.feature_activation import CURRENT_VERSION, pending_enabled  # noqa: E402
-from pet.features import CATEGORY_ORDER, FEATURES, all_features  # noqa: E402
+from pet.features import (  # noqa: E402
+    CATEGORY_ORDER,
+    FEATURES,
+    MIGRATION_BASELINE,
+    all_features,
+)
 from pet.settings_features import RECOMMENDED_SUITE, FeaturesPage  # noqa: E402
 from pet.settings_widgets import SettingsSection  # noqa: E402
 
@@ -68,13 +74,14 @@ def dialog(tmp_path, monkeypatch):
 def test_page_builds_all_feature_cards_grouped_by_category(dialog):
     page = _page(dialog)
     specs = all_features()
-    assert len(specs) == 16, "清单变了（本用例按 16 模块钉住，变了请同步）"
+    assert len(specs) == 17, "清单变了（本用例按 17 模块钉住，变了请同步）"
     for spec in specs:
         card = page.findChild(settings_mod.QFrame, f"featureCard_{spec.id}")
         assert card is not None, f"缺卡片：{spec.id}"
         assert card.label.text() == spec.name
         assert card.hint_label.text() == spec.desc
-        assert card.toggle.isChecked() is True, "老用户首次打开 pending 即全激活"
+        # 未判定的安装：pending = 迁移基线。不在基线里的新模块默认关（老用户不继承）
+        assert card.toggle.isChecked() is (spec.id in MIGRATION_BASELINE), spec.id
     sections = [s for s in page.findChildren(SettingsSection)]
     titles = [s.findChild(settings_mod.QLabel, "sectionTitle").text() for s in sections]
     assert titles == list(CATEGORY_ORDER), f"分组不齐或顺序不对：{titles}"
@@ -152,7 +159,7 @@ def test_write_to_config_sets_only_when_pending_differs(dialog, monkeypatch):
     writes = [value for key, value in calls if key == "feature_activation"]
     assert len(writes) == 1
     assert writes[0]["version"] == CURRENT_VERSION
-    assert set(writes[0]["enabled"]) == {s.id for s in all_features()} - {"weather"}
+    assert set(writes[0]["enabled"]) == set(MIGRATION_BASELINE) - {"weather"}
     # 再写一次（状态未再变）：不重复 set
     page.write_to_config(dialog.config)
     assert len([key for key, _ in calls if key == "feature_activation"]) == 1
@@ -244,7 +251,7 @@ def test_discard_on_close_without_save_keeps_disk(dialog):
     page._cards["music"].toggle.setChecked(False)
     page._cards["chat"].toggle.setChecked(False)
     app.processEvents()
-    assert set(page.pending()) == {s.id for s in all_features()} - {"music", "chat"}
+    assert set(page.pending()) == set(MIGRATION_BASELINE) - {"music", "chat"}
     assert _read_disk(dialog.config) == before, "未走保存链就落盘（取消丢弃语义被破坏）"
 
 
