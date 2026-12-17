@@ -1386,12 +1386,15 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert isinstance(dialog.pages, QStackedWidget)
     # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
     # 2026-10-21 新增「功能」域（功能模块启用/停用卡片，settings_features）。
-    expected_pages = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    # 2026-12-17 新增「语音对话」独立域（紧随「语音」，settings_voice_chat_domain）。
+    expected_pages = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "语音对话", "文件识别", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_pages
     assert dialog.pages.count() == len(expected_pages)
     assert dialog.search_edit.placeholderText() == "搜索设置…"
     assert all(not dialog.sidebar.item(i).icon().isNull() for i in range(dialog.sidebar.count()))
-    assert all(dialog.sidebar.item(i).sizeHint().height() >= 31 for i in range(dialog.sidebar.count()))
+    # 行高 ≥ 29：点击目标下限（2026-12-17 能力域 11→12 后按同一判据 31 → 29 校准，
+    # 见 pet/settings_widgets.SIDEBAR_ROW_HEIGHT）。
+    assert all(dialog.sidebar.item(i).sizeHint().height() >= 29 for i in range(dialog.sidebar.count()))
     assert "QListWidget#settingsSidebar::item:hover" in dialog.styleSheet()
     assert "border-right: 1px solid #e3e5e8" in dialog.styleSheet()
     assert "background: #f7f7f8" in dialog.styleSheet()

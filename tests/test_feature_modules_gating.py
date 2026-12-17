@@ -2427,6 +2427,136 @@ def test_voice_chat_never_written_back(tmp_path, monkeypatch):
         app.processEvents()
 
 
+# ------------------------------------------------ 语音对话独立侧栏域（2026-12-17 改版）
+# 用户指令：功能页开一次 + 「语音」域翻找一次太繁琐 → 一步直达的独立侧栏域，
+# 兼作未来新模块的范式（新模块 = 独立侧栏域 + 薄装配模块，对话框只接线）。
+def _sidebar_labels(dlg) -> list[str]:
+    return [dlg.sidebar.item(i).text() for i in range(dlg.sidebar.count())]
+
+
+def _domain_page(dlg, label: str):
+    """侧栏标题为 ``label`` 的域页；该域不出现时返回 ``None``。"""
+    for index in range(dlg.pages.count()):
+        if dlg.sidebar.item(index).text() == label:
+            return dlg.pages.widget(index)
+    return None
+
+
+def _voice_chat_domain_rows(dlg) -> list:
+    from pet.settings_widgets import SettingRow
+
+    page = _domain_page(dlg, "语音对话")
+    assert page is not None, "「语音对话」必须是常驻侧栏域（未激活时只剩启用行）"
+    return list(page.findChildren(SettingRow))
+
+
+def _voice_chat_domain_keys(dlg) -> list[str]:
+    return [row.objectName()[len("settingRow_"):] for row in _voice_chat_domain_rows(dlg)]
+
+
+def test_voice_chat_rows_move_to_their_own_domain_when_active(tmp_path, monkeypatch):
+    """激活态：20 行整组落在「语音对话」域（紧随「语音」），「语音」域恢复原貌。"""
+    _freeze_with_voice_chat()
+    app, dlg = _build_dialog(tmp_path, monkeypatch)
+    try:
+        labels = _sidebar_labels(dlg)
+        assert "语音对话" in labels, labels
+        assert labels.index("语音对话") == labels.index("语音") + 1, labels
+        assert dlg.voice_chat_page is not None
+        page = _domain_page(dlg, "语音对话")
+        voice_page = _domain_page(dlg, "语音")
+        rows = _voice_chat_domain_rows(dlg)
+        assert len(rows) == 20, [row.objectName() for row in rows]
+        for row in rows:
+            assert page.isAncestorOf(row), row.objectName()
+            assert not voice_page.isAncestorOf(row), row.objectName()
+        from PySide6.QtWidgets import QLabel
+
+        voice_titles = [
+            label.text() for label in voice_page.findChildren(QLabel)
+            if label.objectName() == "sectionTitle"
+        ]
+        assert "语音对话" not in voice_titles, voice_titles
+        assert "语音报时" in voice_titles, voice_titles
+        assert "待分类（开发期）" not in [label.text() for label in dlg.findChildren(QLabel)]
+        # 依赖显隐随行搬家仍成立：默认云后端下本地合成参数行保持收起
+        hidden = [row.objectName() for row in rows if row.isHidden()]
+        assert "settingRow_voice_chat_tts_url" in hidden, hidden
+        assert "settingRow_voice_chat_enabled" not in hidden, hidden
+        # 保存照旧写回 voice_chat_* 键（行的显隐/搬家不影响写回口径）
+        writes = _write_keys(dlg, monkeypatch)
+        assert dlg._write_config()
+        assert [k for k in writes if k.startswith("voice_chat")]
+    finally:
+        dlg.close()
+        app.processEvents()
+
+
+def test_voice_chat_domain_inactive_shows_only_the_activate_row(tmp_path, monkeypatch):
+    """未激活：域页只有「启用语音对话」一行；保存 0 个 voice_chat 键、不碰激活集。"""
+    _freeze_all_but("voice_chat")
+    app, dlg = _build_dialog(tmp_path, monkeypatch)
+    try:
+        assert dlg.voice_chat_page is None
+        assert "语音对话" in _sidebar_labels(dlg)
+        assert _voice_chat_domain_keys(dlg) == ["voice_chat_activate"]
+        row = _voice_chat_domain_rows(dlg)[0]
+        assert row.label.text() == "启用语音对话"
+        assert "重启" in row.hint_label.text()
+        # 行键不是配置键：默认值标记链（「行键即顶层键」回落）不会把它当 config 键
+        marked = {r.objectName() for r, _c, _d in getattr(dlg, "_default_mark_rows", ())}
+        assert "settingRow_voice_chat_activate" not in marked
+        writes = _write_keys(dlg, monkeypatch)
+        assert dlg._write_config()
+        assert not [k for k in writes if k.startswith("voice_chat")]
+        assert "feature_activation" not in writes, "开关没动过，激活集一个字都不许碰"
+    finally:
+        dlg.close()
+        app.processEvents()
+
+
+def test_voice_chat_activate_toggle_stages_activation_without_config_keys(tmp_path, monkeypatch):
+    """拨「启用语音对话」再保存：只写 feature_activation pending 集（staged、未知 ID 保留）。"""
+    import pet.modern_settings_dialog as settings_mod
+    from pet.config import Config
+    from pet.feature_activation import pending_enabled
+    from pet.modern_settings_dialog import SettingRow
+
+    _freeze_all_but("voice_chat")
+    app = _qapp()
+    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
+    cfg = Config(tmp_path)
+    enabled_without = [fid for fid in MIGRATION_BASELINE if fid != "voice_chat"]
+    # 盘上已判定：voice_chat 关 + 一个本版本不认识的模块 ID（降级/再升级场景）
+    cfg.set("feature_activation",
+            {"version": 1, "enabled": [*enabled_without, "future_module"]})
+    assert cfg.save()
+    dlg = settings_mod.ModernSettingsDialog(cfg, include_ai=True)
+    try:
+        row = dlg.findChild(SettingRow, "settingRow_voice_chat_activate")
+        assert row is not None
+        assert "voice_chat" not in pending_enabled(dlg.config)
+        row.control.setChecked(True)
+        writes = _write_keys(dlg, monkeypatch)
+        assert dlg._write_config()
+        assert not [k for k in writes if k.startswith("voice_chat")], (
+            "未激活态绝不写 voice_chat_* 配置键"
+        )
+        assert "feature_activation" in writes
+        enabled = dlg.config.data["feature_activation"]["enabled"]
+        assert "voice_chat" in enabled
+        assert "future_module" in enabled, "未知模块 ID 必须原样保留"
+        # 再拨回去：从 pending 集移除 voice_chat，未知 ID 仍保留
+        row.control.setChecked(False)
+        assert dlg._write_config()
+        enabled = dlg.config.data["feature_activation"]["enabled"]
+        assert "voice_chat" not in enabled
+        assert "future_module" in enabled
+    finally:
+        dlg.close()
+        app.processEvents()
+
+
 # ---------------------------------------------------------------- 归属守卫（可维护性合同）
 def test_every_action_and_key_has_single_owner():
     """菜单动作与配置键的归属必须唯一——同一入口归两个模块是门控漂移的开始。"""

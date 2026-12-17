@@ -222,7 +222,8 @@ def test_group_titles_and_row_order_follow_the_mental_groups(tmp_path, monkeypat
     """分组标题按心智分；每组行序固定；折叠头与少用项收尾（最后一张卡）。"""
     dialog, voice_page, _page, _card = _domain(tmp_path, monkeypatch)
     try:
-        assert _section_titles(voice_page) == ["语音报时", "语音对话", *SECTION_TITLES]
+        # 2026-12-17 改版：「语音对话」迁出为独立侧栏域，本域恢复报时/节日原貌。
+        assert _section_titles(voice_page) == ["语音报时", *SECTION_TITLES]
         keys = _flat_keys_of(voice_page, (*FLAT_KEYS, FOLD_KEY, *FOLDED_KEYS))
         assert keys[: len(FLAT_KEYS)] == list(FLAT_KEYS), "常用项必须按心智顺序平铺在最上面"
         assert keys[len(FLAT_KEYS)] == FOLD_KEY, "折叠头紧随常用项"

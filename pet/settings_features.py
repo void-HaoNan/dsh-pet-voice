@@ -185,6 +185,25 @@ class FeaturesPage(QWidget):
         """当前内存里的「下次启动」启用集（未落盘）。"""
         return list(self._pending)
 
+    def set_pending_feature(self, feature_id: str, enabled: bool) -> None:
+        """改一个模块的「下次启动」意图（功能页之外的启用入口用这一条）。
+
+        「语音对话」域的重启开关是同一份 pending 集的第二个界面（2026-12-17）：
+        两处必须共享同一真值，否则同一次保存里两个写者互相覆盖。改动只落在内存
+        与卡片显示上，落盘仍由 :meth:`write_to_config` 在统一保存链里完成。
+        """
+        if feature_id not in FEATURES:
+            return
+        pending = [fid for fid in self._pending if fid != feature_id]
+        if enabled:
+            pending.append(feature_id)
+        self._set_pending(pending)
+
+    def feature_toggle(self, feature_id: str):
+        """该模块卡片的开关控件（外部入口做双向显示同步用；没有则 ``None``）。"""
+        card = self._cards.get(feature_id)
+        return card.toggle if card is not None else None
+
     def _on_card_toggled(self, feature_id: str, checked: bool) -> None:
         if checked and feature_id not in self._pending:
             self._pending.append(feature_id)

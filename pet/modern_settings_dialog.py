@@ -186,6 +186,7 @@ from . import settings_pet_controls
 from . import settings_quiet
 from . import settings_reset_defaults
 from . import settings_search
+from . import settings_voice_chat_domain
 
 
 # 语言配置页只展示用户能理解的事件名称；内部 key 仍用于保存和渲染。
@@ -326,8 +327,8 @@ class ModernSettingsDialog(QDialog):
         sidebar_pane = SettingsSidebarPane(self)
         sidebar_layout = QVBoxLayout(sidebar_pane)
         sidebar_layout.setContentsMargins(12, 16, 12, 12)
-        # 间距 3px + 导航行距 1px：slot 页有两个重置按钮时，默认窗口 800×560 下 10 个
-        # 能力域要全落在视口里；3px 把本机余量 4 → 19px（CI 280：Ubuntu 上 6px 不够）。
+        # 侧栏间距 3px：slot 页有两个重置按钮时，默认窗口 800×560 下能力域要全落在
+        # 视口里；3px 把本机余量 4 → 19px（CI 280：Ubuntu 上 6px 不够）。
         sidebar_layout.setSpacing(3)
         # 「保存并退出」的图标 / 保存时机 tooltip / 焦点旗标都在控件库里（本文件有行数预算）。
         self.save_exit_button = settings_save_exit_button(sidebar_pane, self._save)
@@ -350,7 +351,7 @@ class ModernSettingsDialog(QDialog):
         self.sidebar = QListWidget(sidebar_pane)
         self.sidebar.setObjectName("settingsSidebar")
         self.sidebar.setIconSize(QSize(18, 18))
-        # 导航行距 1px：与上面的侧栏间距一起把 10 个能力域收进默认窗口高度。
+        # 导航行距 1px：与上面的侧栏间距一起把能力域收进默认窗口高度。
         self.sidebar.setSpacing(1)
         sidebar_layout.addWidget(self.sidebar, 1)
         # 全局兜底入口（命令而非偏好项，故放侧栏底部；实现在 settings_reset_defaults.py）。
@@ -1022,8 +1023,8 @@ class ModernSettingsDialog(QDialog):
 
             self.festival_page = FestivalSettingsPage(self.config, self)
 
-        # 语音对话设置页（行在 _rebuild_domain_navigation 中拾入「语音」总域）
-        # 模块未激活：整页不构造（不挂载、不写回；「语音」域只剩报时/节日组）
+        # 语音对话设置页（行在 _rebuild_domain_navigation 中拾入独立「语音对话」域）
+        # 模块未激活：整页不构造（域页只留「启用语音对话」开关，settings_voice_chat_domain）
         self.voice_chat_page = None
         if _fa.is_active("voice_chat"):
             from .voice_chat.settings_page import VoiceChatSettingsPage
@@ -2084,7 +2085,7 @@ class ModernSettingsDialog(QDialog):
             if self.voice_chime_page is not None else []
         )
         claimed.update(voice_chime_rows)
-        # 语音对话的行同样在这里登记：搬进「语音」域之前它们属于本页，
+        # 语音对话的行同样在这里登记：搬进独立「语音对话」域之前它们属于本页，
         # 不登记就会掉进「待分类（开发期）」。
         voice_chat_rows = (
             list(self.voice_chat_page.findChildren(SettingRow))
@@ -2162,18 +2163,16 @@ class ModernSettingsDialog(QDialog):
         # festival_settings 自己建卡交给本域：本域不能按「一组行」收它——页面容器
         # 会散架、四段分组标题会跟着丢（见 docs/SETTINGS-CHANGE-GATES.md 节日提醒
         # 准入记录）。故这里不用 page_content，自己起一层容器。
+        # 语音对话已于 2026-12-17 迁出成独立域（见 settings_voice_chat_domain）。
         # 语音与节日两个模块都未激活：域内容 None（侧栏整域自动隐藏）。
         voice = None
-        if (self.voice_chime_page is not None or self.festival_page is not None
-                or self.voice_chat_page is not None):
+        if self.voice_chime_page is not None or self.festival_page is not None:
             voice = QWidget(self)
             voice_layout = QVBoxLayout(voice)
             voice_layout.setContentsMargins(0, 0, 0, 0)
             voice_layout.setSpacing(18)
             if voice_chime_rows:
                 voice_layout.addWidget(SettingsSection("语音报时", voice_chime_rows, voice))
-            if voice_chat_rows:
-                voice_layout.addWidget(SettingsSection("语音对话", voice_chat_rows, voice))
             if self.festival_page is not None:
                 voice_layout.addWidget(self.festival_page.build_domain_page(voice))
             voice_layout.addStretch(1)
@@ -2189,12 +2188,19 @@ class ModernSettingsDialog(QDialog):
         # 行在本模块构建（settings_file_interpret，行数预算原因），不走 claim。
         file_interpret = settings_file_interpret.build_file_interpret_page(self)
 
+        # 「语音对话」独立域（2026-12-17 用户指令改版）：激活态挂语音对话页的全部行
+        # （从「语音」域迁出），未激活态只有「启用语音对话」开关。内容本体在本模块
+        # （行数预算原因），行已在上方 claim（防掉「待分类」）。
+        self.voice_chat_domain = settings_voice_chat_domain.build_domain(self)
+
         # 「功能」域（2026-10-21 新增）：功能模块的启用/停用卡片，内容本体在
         # pet/settings_features.py（行数预算原因，本文件只留接线）。staged 语义：
         # 卡片开关只改内存 pending 集，保存由 _write_config 末尾统一委托。
         from . import settings_features
 
         self._features_page = settings_features.build_content(self)
+        # 「语音对话」域的重启开关与功能页卡片是同一个开关：接上同一份 pending 集。
+        self.voice_chat_domain.bind_features_page(self._features_page)
 
         # Preserve any newly added row until it receives an explicit domain decision.
         leftovers = [row for row in all_rows if row not in claimed and (self.ai_page is None or not self.ai_page.isAncestorOf(row))]
@@ -2215,6 +2221,7 @@ class ModernSettingsDialog(QDialog):
             "AI 与对话": ai_sections,
             "自动化与联动": automation,
             "语音": voice,
+            "语音对话": self.voice_chat_domain,
             "文件识别": file_interpret,
             "更新": self.update_page,
         }
@@ -2583,9 +2590,10 @@ class ModernSettingsDialog(QDialog):
         # 节日提醒设置页写回（仅写 festival_reminder_* / festival_custom_* 10 键）
         if self.festival_page is not None:
             self.festival_page.apply_to_config()
-        # 语音对话设置页写回（仅 voice_chat_* 平铺键；云密钥进钥匙串不进 config）
-        if _fa.is_active("voice_chat") and self.voice_chat_page is not None:
-            self.voice_chat_page.apply_to_config()
+        # 「语音对话」域写回：激活态 = 语音对话页的全部 voice_chat_* 键（云密钥进钥匙串）；
+        # 未激活态没有任何 voice_chat_* 键可写——那一个「启用语音对话」开关改的是功能页
+        # 的 pending 集（下方统一写回），绝不写 voice_chat_* 键（2026-12-17 独立域改版）。
+        settings_voice_chat_domain.write_to_config(self, self.config)
         self.config.set(
             "context_menu_appearance",
             {

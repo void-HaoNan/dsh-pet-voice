@@ -187,6 +187,8 @@ def test_default_window_shows_every_domain_without_scrolling(tmp_path, monkeypat
     第 10 行落到视口外（ubuntu-latest 红、windows/macOS 绿）；间距因此收到 3px，
     本机余量 4 → 19px。2026-10-21 能力域 10 → 11（新增「功能」域）：行高按同一判据
     从 34 校准到 31（实测 11 × 31 余量 17px，与之前相当），间距与行距不动。
+    2026-12-17 能力域 11 → 12（新增「语音对话」独立域，用户指令）：按同一判据继续校准
+    行高 31 → 29（31 与 30 都差 1px 装不下），间距与行距仍然一个都没动。
     别的平台再把这份余量吃掉，说明"默认尺寸真的装不下"，
     修法是继续收间距或按字体度量重算预算，不是放宽这条断言。
     """
@@ -441,7 +443,13 @@ def test_save_and_exit_button_asks_for_the_save_icon(tmp_path, monkeypatch):
 #: "代表长期独立用户目标、预计包含**至少两个**稳定设置组"。下面这两个域是该判据落地之前
 #: 就在的既成事实，作为快照豁免；它们现在是 1 组就写 1 组——将来变多，这条断言会逼你更新
 #: 快照，免得豁免名单悄悄扩大成垃圾桶。
-DOMAINS_WITH_ONE_GROUP = {"文件识别", "更新"}
+#:
+#: 「语音对话」（2026-12-17）也是明写进名单的一次决定，理由与上面两个不同：用户指令
+#: 要求它从「语音」域迁出成**独立侧栏域**（功能页开一次 + 语音域翻找一次太繁琐），
+#: 并指定这是未来新模块的范式。它激活后是一整张 20 行的卡（「语音报时」同款压平装配），
+#: 组数 1 是装配形态，不是"单薄域"——未激活态更只有「启用语音对话」一行（按设计）。
+#: 依据：IMPLEMENTATION-BLUEPRINT.md §5.2（2026-12-17 改版定稿）。
+DOMAINS_WITH_ONE_GROUP = {"文件识别", "更新", "语音对话"}
 
 
 def test_new_top_level_domain_must_own_at_least_two_setting_groups(tmp_path, monkeypatch):
@@ -451,6 +459,8 @@ def test_new_top_level_domain_must_own_at_least_two_setting_groups(tmp_path, mon
     侧栏布局间距与导航行距压到 0（**所有域**的点击目标一起缩水），最终按准入被改回
     「互动」域的页内标签。判据原本只是文件里的一句话，本用例把它变成机器门——同一类设计
     错误下次会在提交前就撞墙，而不是等评审来发现。
+    2026-12-17：「语音对话」按用户指令独立成域，明写进 ``DOMAINS_WITH_ONE_GROUP``
+    （理由见那张表上方的注释，判断依据是用户指令，不是这条判据的例外先例）。
     """
     dialog = _dialog(tmp_path, monkeypatch)
     try:

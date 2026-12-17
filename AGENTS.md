@@ -139,6 +139,18 @@ seams (services are not constructed — gate before construction, not stop
 after — timers/threads/hotkeys/precaches stay off). Gating tests:
 `tests/test_feature_modules_gating.py`.
 
+**One module = one settings sidebar domain (2026-12-17, user directive).**
+`SETTINGS_DOMAIN_NAV` carries a dedicated domain per module (先例: 「语音对话」,
+`pet/settings_voice_chat_domain.py`), so a feature is one click from the sidebar
+instead of "功能页 → module card → the right group". The domain widget has two
+mutually exclusive states: active → the module page's rows mounted in one
+`SettingsSection`; inactive → exactly one `<module>_activate` row (a
+`ToggleSwitch` + "重启后生效" hint, and that row key is **not** a config key).
+The activation toggle is the *same switch* as the feature card: it edits
+`FeaturesPage`'s pending set (`set_pending_feature`) and the feature page stays
+the single writer, so there is never a second `feature_activation` writer;
+no `<module>_*` config key is written while the module is inactive.
+
 ## Change discipline
 
 - Preserve user changes in a dirty worktree and keep generated build output out

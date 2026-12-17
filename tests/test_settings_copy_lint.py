@@ -48,6 +48,9 @@ _DOMAIN_WHITELIST: dict[str, frozenset[str]] = {
     # 「API Key」，用户根本不知道该填什么、去哪儿找（2026-10-14 随 provider 注册表
     # 进来：凭据行按后端声明生成）。这是他要处理的对象，不是实现黑话。
     "语音": frozenset({"API"}),
+    # 语音对话（2026-12-17 迁出「语音」成独立侧栏域）：同一批凭据行跟着搬家，
+    # 「豆包 API Key」仍是用户要填的对象本身，豁免随行走。
+    "语音对话": frozenset({"API"}),
 }
 
 #: 行级豁免：行 key（去掉 ``settingRow_`` 前缀）→ 允许出现在该行文案里的 token。

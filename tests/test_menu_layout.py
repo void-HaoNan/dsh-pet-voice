@@ -905,7 +905,8 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
-    expected = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    # 2026-12-17 新增「语音对话」独立域（紧随「语音」，一步直达）。
+    expected = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "语音对话", "文件识别", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected
 
     def owner(setting_id):
@@ -1093,13 +1094,14 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
         # 拼小分组——那样页面容器会散架、分组标题会丢。
         assert section_titles == [
             "语音报时",
-            "语音对话",
             "何时提醒",
             "提醒哪些日子",
             "怎么提醒",
             "你的生日",
             "少用项",
         ]
+        # 2026-12-17 改版：语音对话迁出为独立侧栏域（紧随「语音」），本域恢复
+        # 报时/节日原貌——这里不再有「语音对话」段。
 
         # 音效类三组都不在「语音」域（各自回原功能分组，行本身仍照常存在）。
         for setting_id in (
@@ -1316,7 +1318,7 @@ def test_menu_domain_uses_in_page_task_tabs_without_changing_sidebar(tmp_path, m
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "语音对话", "文件识别", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_sidebar
     tabs = dialog.pages.widget(3).findChild(SettingsTabContainer, "settingsTaskTabs")
     assert tabs is not None
@@ -1756,6 +1758,11 @@ def test_compact_agent_sound_controls_reflow_inside_their_setting_row(tmp_path, 
 
 
 def test_settings_domains_use_semantic_sidebar_icons():
+    """侧栏域清单是外部契约（深链、搜索跳域、截图脚本都按名称/索引依赖）。
+
+    2026-12-17：新增「语音对话」独立域，紧随「语音」（用户指令：一步直达）。
+    图标沿用 ``chat``（它自己的域页是一张语音对话卡，没有专门的麦克风画法）。
+    """
     from pet.modern_settings_dialog import SETTINGS_DOMAIN_NAV
 
     assert SETTINGS_DOMAIN_NAV == (
@@ -1768,6 +1775,7 @@ def test_settings_domains_use_semantic_sidebar_icons():
         ("AI 与对话", "chat"),
         ("自动化与联动", "automation"),
         ("语音", "sound"),
+        ("语音对话", "chat"),
         ("文件识别", "file"),
         ("更新", "update"),
     )

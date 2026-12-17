@@ -83,6 +83,37 @@ recovery
 
 ## 变更记录
 
+### 2026-12-17（第二笔）— 「语音对话」迁出「语音」域，成为独立一级域（无新增键）
+
+用户指令（本轮痛点）：**功能页开一次 + 语音域翻找一次太繁琐**，要一步直达；并指定
+「新模块 = 独立侧栏域」为未来范式。定稿见 `IMPLEMENTATION-BLUEPRINT.md` §5.2（2026-12-17
+改版）。本刀**不加键、不改默认值**：`voice_chat_*` 25 个键在前一条记录里已登记，装订与
+保存语义一个不动——只换可见入口的位置与页形态。
+
+| 项 | 本刀口径 |
+|---|---|
+| 域 | 新增一级域「语音对话」（`SETTINGS_DOMAIN_NAV` 紧随「语音」，图标 `chat`）。域页本体拆到 `pet/settings_voice_chat_domain.py`（对话框行数预算红线，只留接线） |
+| 页面形态（激活） | 域页 = `VoiceChatSettingsPage` 的 20 行整组，压平成一张 `SettingsSection("语音对话", rows)` 卡（「语音报时」同款装配）；行搬家后页自己的依赖显隐（按行对象 `setVisible`）仍成立。「语音」域恢复报时/节日原貌 |
+| 页面形态（未激活） | 域页**只有一行**「启用语音对话」开关 + 重启说明（`voice_chat_activate`）。不放半套设置：没激活的模块摆出看着能用、点下去全不生效的行才是误导 |
+| 准入复核（≥2 组的机器门） | 激活后仍是一张卡（1 组），**按用户指令**明写进 `DOMAINS_WITH_ONE_GROUP`（理由与两个历史豁免不同：这是用户对范式的指定，不是"既成事实"）。依据记在 `tests/test_settings_sidebar_and_chrome.py` 那张表上方的注释里 |
+| 保存 / 写回 | 激活态：`write_to_config` → `voice_chat_page.apply_to_config()`（19 个 `voice_chat_*` 键；云密钥只进钥匙串）。未激活态：**绝不写 `voice_chat_*` 键**；那一个开关与「功能」页卡片是**同一个开关**，共享功能页唯一的 pending 集（`FeaturesPage.set_pending_feature`），落盘仍由功能页统一写回——staged、未知 ID 保留、未改动不写，全部沿用既有语义。**为什么不自己 `config.set`**：功能页在 `_write_config` 末尾按它自己的 pending 整值提交，两个写者会互相覆盖（实测：本域写的 `voice_chat` 被抹掉） |
+| 行键不是配置键 | `voice_chat_activate` 在 `Config._initial_data` 里不存在 → `settings_default_marks` 的「行键即顶层键」回落判它无默认值，整行不参与默认值标记/单项重置；保存链只走本域委托，不按行键泛写（「不写回」守卫覆盖） |
+| 侧栏预算 | 能力域 11 → 12：`SIDEBAR_ROW_HEIGHT` 31 → **29**（实测 800×560 下 30 也差 1px、29 装得下，余量 8px）。间距 3 与行距 1 仍然不动；行高 pins（`test_settings_interaction_tabs` / `test_desktop_pet_features`）与域清单快照同步更新。**这是这一串预算的最后一格**：再加域该动默认窗口高度或侧栏结构，不该继续压行高 |
+| 恢复 | 无需恢复路径：不删行、不改键；未激活态由功能页/本域开关任一入口都能打开（重启生效） |
+
+准出对应：
+
+1. **契约**：域归属、两态页形态、写回时机与「不写键」边界见上表；无键迁移。
+2. **TDD**：`tests/test_feature_modules_gating.py` 新增 3 例（激活 20 行只在新域、「语音」
+   域无语音对话段；未激活只有启用行且 0 键写回；拨开关只写 `feature_activation`、未知
+   ID 保留）**先红 → 绿**；域清单/标题快照（`test_menu_layout` / `test_festival_settings_layout`
+   / `test_desktop_pet_features` / `test_settings_interaction_tabs` / `test_settings_pet_tabs` /
+   `test_settings_sidebar_and_chrome`）随新域同步；文案 lint 的域级白名单补「语音对话·API」。
+3. **布局与可访问性**：默认窗口 12 域全部可见（`test_default_window_shows_every_domain_without_scrolling`
+   原判据不变）；行高与域清单快照同步；域页只复用既有控件令牌，无新增 QSS。
+4. **跨平台**：产品代码无新平台分支；真实 GUI 验收仅本机 Windows，macOS / Linux 未跑（不推断）。
+5. **视觉与文档**：本记录即变更记录；蓝图 §5.2 已定稿两态页形态。
+
 ### 2026-12-17 — 实时语音对话 + 直播弹幕：登记 25 个全局键（蓝图 §5.1，config 侧准入）
 
 本刀**新增 25 个持久设置键**（`voice_chat_*` 24 个 + `hotkey_voice_chat` 1 个），

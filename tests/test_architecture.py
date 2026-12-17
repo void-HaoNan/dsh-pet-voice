@@ -311,7 +311,11 @@ WINDOW_PY_LINE_BUDGET = 4671
 # pet/voice_chat/settings_page.py**，本文件净 +21 只有三段接线（激活闸下构造页、
 # 语音域 claim 行 + SettingsSection、_write_config 闸下 apply_to_config）。
 # 实测 2743。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2743  # 2026-12-17：语音对话页三段接线
+# 2026-12-17 上调到 2751（同日第二笔）：语音对话迁出成**独立侧栏域**。域页本体在
+# pet/settings_voice_chat_domain.py，本文件净 +8 只有接线（import、构造域页、功能页
+# 绑定 pending、domain_content 一行、_write_config 委托）；同时删掉「语音」域里的
+# 语音对话段与激活闸分支。实测 2751。
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2751  # 2026-12-17：语音对话独立侧栏域接线
 
 
 def _read(name: str) -> str:

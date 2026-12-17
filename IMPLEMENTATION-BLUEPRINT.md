@@ -206,7 +206,18 @@
 - **测试快照同步**：`tests/test_config_schema.py::RELOAD_WHITELIST_SNAPSHOT`（计数注释 162→新值）+ `DEFAULTS_SNAPSHOT`。
 - 云密钥不进 config：`TtsField(kind="secret", secret_ref="voice_chat/doubao_key")` → `tts_secrets`（keyring，service `dsh-pet-standalone`）。
 
-### 5.2 设置页 `settings_page.py`（挂进现有「语音」域，零准入负担）
+### 5.2 设置页 `settings_page.py`（**2026-12-17 用户指令改版：独立侧边栏域「语音对话」**）
+
+> 原方案（挂「语音」域）已实施后被用户否决：功能页开一次 + 语音域翻找一次太繁琐。
+> **新定稿**：侧边栏新增独立域「语音对话」（SETTINGS_DOMAIN_NAV 加 ("语音对话","voice_chat")，紧随「语音」），
+> 一步直达；**兼作未来新模块的范式**（新模块 = 独立侧边栏域）。
+> - 激活态：域页 = VoiceChatSettingsPage 全部行（从「语音」域迁出，「语音」域恢复报时/节日原貌）。
+> - 未激活态：域页只显示「启用语音对话」开关 + 重启生效说明（复用功能页 feature_activation pending
+>   写回语义，staged 不自己 save）；**不写任何 voice_chat_* 配置键**（「不写回」守卫语义保持）。
+> - 域页构建放独立模块 `pet/settings_voice_chat_domain.py`（对话框行数预算红线，只留接线）。
+> - 功能页卡片保留（总清单不动）；菜单/热键门控不变。
+
+#### 5.2-old 原方案（已实施，留档）
 - `VoiceChatSettingsPage(QWidget)`+`apply_to_config()`，仿 `voice/chime_settings.py:73`。
 - 控件用 `settings_widgets`：ToggleSwitch（启用/打断/气泡）、ModernSelect（ASR/TTS 后端、语言、设备）、
   text（URL/模型路径/参考文本）、multiline（参考文本）、secret（云密钥）、BrowserSpinBox（端点参数）。
