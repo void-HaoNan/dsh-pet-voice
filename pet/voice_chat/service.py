@@ -102,9 +102,10 @@ class VoiceChatService:
                                       trigger_ms=barge_in_trigger_ms,
                                       tail_guard_ms=barge_in_tail_guard_ms)
         self._barge_enabled = bool(barge_in_enabled)
-        #: 宿主注入的气泡缝（可选属性，蓝图 §3.7）：逐句上屏 / 打断收气泡
+        #: 宿主注入的气泡缝（可选属性，蓝图 §3.7）：播出时逐句累计上屏 / 打断收气泡
         self.on_sentence = None
         self.on_interrupt = None
+        self._bubble_text = ""
         self._timer = None
         self._turn_t0 = None
         self.first_audio_at = None
@@ -172,6 +173,7 @@ class VoiceChatService:
         self._drain_queue(self._sentences)
         self._drain_queue(self._inbox)
         self._buffer = ""
+        self._bubble_text = ""
         self._state = "idle"
 
     @staticmethod
@@ -217,6 +219,13 @@ class VoiceChatService:
                 self._on_final(payload)
             elif kind == "asr_error":
                 self._log(f"[voice] ASR 错误：{payload}")
+            elif kind == "sentence":
+                # 气泡在主线程上屏（播放线程投递，Qt 对象不跨线程）
+                if self.on_sentence is not None:
+                    try:
+                        self.on_sentence(payload)
+                    except Exception:
+                        pass  # 气泡失败不破坏出声链路
             elif kind == "asr_ready":
                 self._asr_connecting = False
                 if (self._asr is not None and not self._asr.is_closed()
@@ -257,6 +266,7 @@ class VoiceChatService:
                 self._turn_gate.set()
                 self._buffer = ""
                 self._pending = ""
+                self._bubble_text = ""
                 self._llm_active = False
                 self._state = "listening"
 
@@ -275,6 +285,7 @@ class VoiceChatService:
         self._drain_queue(self._sentences)
         self._buffer = ""
         self._pending = ""
+        self._bubble_text = ""
         self._frag_count = 0
         self._latest_partial = ""
         self._spec_text = None
@@ -337,6 +348,7 @@ class VoiceChatService:
         self._generation += 1
         self._llm_gen = self._generation
         self._llm_active = True
+        self._bubble_text = ""
         self._buffer = ""
         self._pending = ""
         self._frag_count = 0
@@ -409,11 +421,6 @@ class VoiceChatService:
         cleaned = clean_for_speech(sentence)
         if cleaned:
             self._sentences.put((self._generation, cleaned))
-            if self.on_sentence is not None:
-                try:
-                    self.on_sentence(cleaned)
-                except Exception:
-                    pass  # 气泡失败不破坏出声链路
 
     # ---- 播放线程 ----
     def _play_loop(self):
@@ -440,6 +447,9 @@ class VoiceChatService:
                 if self._player.sample_rate != stream.format.sample_rate:
                     self._player.open(stream.format.sample_rate,
                                       stream.format.channels, stream.format.bits)
+                # 气泡=实际播出的累计文本：播出才投递（投机作废句不显），主线程上屏
+                self._bubble_text += sentence
+                self._inbox.put(("sentence", self._bubble_text))
                 # ≤100ms 分片写入、逐片 gen 校验：打断竞态窗口内最多漏一片
                 step = max(2, stream.format.sample_rate * 2 // 10)
                 for pcm in trim_leading_silence(stream, stream.format.sample_rate):
