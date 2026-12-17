@@ -14,7 +14,6 @@ ChatService 的 QueuedConnection 信号（核心逻辑 Qt-free，可单测）。
 from __future__ import annotations
 
 import queue
-import re
 import threading
 
 from pet.chat_reply_voice import clean_for_speech
@@ -39,23 +38,38 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 #: 子句级喂入 TTS（蓝图 M4：子句级而非整句，首块延迟实测 cut5 1208→669ms）
-_CLAUSE_SPLIT = re.compile(r"([，。！？；、])")
+#: 2026-12-17 参考 D:\AI-video 断句：补 ASCII 标点（中英混排此前到 finished 才发射）；
+#: 点号单独守卫（小数/版本号/IP/缩写/URL 不断，句末点与省略号串才断）。
+_CLAUSE_BREAK = set("，。！？；、,!?;")
+#: 句末标点集合（发射判据与 _CLAUSE_BREAK 的句末子集统一，含 ASCII）
+_SENTENCE_END = ("。", "！", "？", "；", "!", "?", ";")
 #: 攒够这个字数或遇句末标点就发射一个 TTS 片段（避免过碎的小调用）
 _MIN_FRAGMENT_CHARS = 12
 
 
+def _dot_breaks(text: str, i: int) -> bool:
+    """点号断句守卫：前后皆数字不断（3.5/V4.1/IP）；后非空白/结尾不断（e.g./URL）。"""
+    prev = text[i - 1] if i > 0 else ""
+    nxt = text[i + 1] if i + 1 < len(text) else ""
+    if prev.isdigit() and nxt.isdigit():
+        return False
+    if nxt and not nxt.isspace():
+        return False
+    # 缩写首字母（e.g. / U.S.）：单字母后点号不断
+    if prev.isascii() and prev.isalpha() and (i < 2 or text[i - 2] in ". "):
+        return False
+    return True
+
+
 def _split_clauses(buffer: str) -> tuple[list[str], str]:
     """按标点拆子句，返回 (完整子句含标点, 未闭合剩余)。"""
-    parts = _CLAUSE_SPLIT.split(buffer)
     fragments = []
-    i = 0
-    while i + 1 < len(parts):
-        text, delim = parts[i], parts[i + 1]
-        if text:
-            fragments.append(text + delim)
-        i += 2
-    remainder = parts[-1] if len(parts) % 2 == 1 else ""
-    return fragments, remainder
+    start = 0
+    for i, ch in enumerate(buffer):
+        if ch in _CLAUSE_BREAK or (ch == "." and _dot_breaks(buffer, i)):
+            fragments.append(buffer[start:i + 1])
+            start = i + 1
+    return fragments, buffer[start:]
 
 
 class VoiceChatService:
@@ -64,6 +78,7 @@ class VoiceChatService:
                  rms_threshold: float = 300.0, short_ms: int = 160, long_ms: int = 450,
                  barge_in_factor: float = 3.0, barge_in_trigger_ms: int = 200,
                  barge_in_tail_guard_ms: int = 300, barge_in_enabled: bool = True,
+                 first_fragment_chars: int = 6, min_fragment_chars: int = _MIN_FRAGMENT_CHARS,
                  system_prompt: str = DEFAULT_SYSTEM_PROMPT, log=print):
         self._chat = chat_service
         self._config = provider_config
@@ -86,6 +101,9 @@ class VoiceChatService:
         self._llm_rid: str | None = None
         self._buffer = ""
         self._pending = ""
+        self._held = ""
+        self._first_fragment_chars = int(first_fragment_chars)
+        self._min_fragment_chars = int(min_fragment_chars)
         self._frag_count = 0
         self._latest_partial = ""
         self._spec_text: str | None = None
@@ -266,6 +284,7 @@ class VoiceChatService:
                 self._turn_gate.set()
                 self._buffer = ""
                 self._pending = ""
+                self._held = ""
                 self._bubble_text = ""
                 self._llm_active = False
                 self._state = "listening"
@@ -285,6 +304,7 @@ class VoiceChatService:
         self._drain_queue(self._sentences)
         self._buffer = ""
         self._pending = ""
+        self._held = ""
         self._bubble_text = ""
         self._frag_count = 0
         self._latest_partial = ""
@@ -351,6 +371,7 @@ class VoiceChatService:
         self._bubble_text = ""
         self._buffer = ""
         self._pending = ""
+        self._held = ""
         self._frag_count = 0
         self._state = "thinking"
         # pending 轮门控：投机请求扣住播放，端点全等才放行（Amadeus speculative_turn 同思路）
@@ -391,11 +412,19 @@ class VoiceChatService:
         self._state = "speaking"
         self._buffer += text
         fragments, self._buffer = _split_clauses(self._buffer)
-        for fragment in fragments:
-            self._pending += fragment
-            # 首块更短（≥6字）抢首音频，后续块 ≥12 字保韵律
-            threshold = 6 if self._frag_count == 0 else _MIN_FRAGMENT_CHARS
-            if len(self._pending) >= threshold or self._pending.endswith(("。", "！", "？")):
+        for idx, fragment in enumerate(fragments):
+            # 尾碎块持一拍（参考 AI-video 尾段合并）：非首块且非句末的最后一个子句
+            # 扣到下一拍 delta/finished 合并，消灭「嗯。」式 2-4 字单独 TTS 往返
+            if (idx == len(fragments) - 1 and self._frag_count >= 1
+                    and not fragment.endswith(_SENTENCE_END)):
+                self._held += fragment
+                continue
+            self._pending += self._held + fragment
+            self._held = ""
+            # 首块更短抢首音频，后续块保韵律（阈值可注入，按 TTS 提供方调）
+            threshold = (self._first_fragment_chars if self._frag_count == 0
+                         else self._min_fragment_chars)
+            if len(self._pending) >= threshold or self._pending.endswith(_SENTENCE_END):
                 self._enqueue_sentence(self._pending)
                 self._pending = ""
                 self._frag_count += 1
@@ -403,9 +432,10 @@ class VoiceChatService:
     def _on_finished(self, rid: str, text: str):
         if rid != self._llm_rid or self._llm_gen != self._generation:
             return
-        tail = self._pending + self._buffer
+        tail = self._held + self._pending + self._buffer
         if tail.strip():
             self._enqueue_sentence(tail)
+        self._held = ""
         self._pending = ""
         self._buffer = ""
         self._llm_active = False

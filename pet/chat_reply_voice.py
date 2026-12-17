@@ -78,15 +78,39 @@ def clean_for_speech(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def _word_safe_cut(piece: str, cut: int) -> int:
+    """整词不拆（参考 AI-video 词边界守卫的轻量版，不引 jieba）：
+    切点落在拉丁词中间→右移到词边界；点号前后皆数字（小数/版本号）→右移越过。"""
+    n = len(piece)
+    while 0 < cut < n:
+        a, b = piece[cut - 1], piece[cut]
+        if a.isascii() and a.isalnum() and b.isascii() and b.isalnum():
+            cut += 1
+            continue
+        if a == "." and b.isdigit() and cut >= 2 and piece[cut - 2].isdigit():
+            cut += 1
+            continue
+        break
+    return cut
+
+
 def _hard_split(piece: str, max_chars: int) -> Iterable[str]:
-    """把超长的一段按就近标点切开，切不出来才硬切。"""
-    while len(piece) > max_chars:
-        window = piece[:max_chars]
+    """把超长的一段均衡切开（参考 AI-video：先算份数与目标长，避免 80/80/7 小尾巴），
+    每段在目标窗口内找就近软标点，切不出来才硬切；切点过整词守卫。"""
+    if len(piece) <= max_chars:
+        if piece:
+            yield piece
+        return
+    num_parts = (len(piece) + max_chars - 1) // max_chars
+    target = (len(piece) + num_parts - 1) // num_parts
+    while len(piece) > target:
+        window = piece[:target]
         cut = None
         for match in _SOFT_BREAK.finditer(window):
             cut = match.end()
-        if cut is None or cut < max_chars // 3:
-            cut = max_chars
+        if cut is None or cut < target // 3:
+            cut = target
+        cut = _word_safe_cut(piece, cut)
         chunk = piece[:cut].strip()
         if chunk:
             yield chunk
