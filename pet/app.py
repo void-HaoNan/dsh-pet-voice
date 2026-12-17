@@ -2216,6 +2216,7 @@ class AppShell:
                     self._notify_voice_chat_unavailable("语音对话启动失败（详见日志）")
                     return
                 self._voice_chat_started = True
+                self._sync_tts_service_lifecycle(wanted=True)
         elif getattr(self, "voice_chat_service", None) is not None:
             try:
                 self.voice_chat_service.stop()
@@ -2226,6 +2227,47 @@ class AppShell:
                 self._voice_chat_started = False
             # sticky 气泡不会被自动收起：停服时显式收一次，免得停在屏幕上
             self._voice_chat_hide_bubble()
+            self._sync_tts_service_lifecycle(wanted=False)
+
+    def _ensure_tts_service_manager(self):
+        """懒构建本地 TTS 服务管理器（蓝图 §3.85）；目录/地址改了即重建。"""
+        service_dir = str(self.config.get("voice_chat_tts_service_dir") or "")
+        url = str(self.config.get("voice_chat_tts_url") or "http://127.0.0.1:9880")
+        mgr = getattr(self, "_tts_service_manager", None)
+        if mgr is not None and getattr(self, "_tts_manager_key", None) == (service_dir, url):
+            return mgr
+        if mgr is not None:
+            try:
+                mgr.stop_owned()
+            except Exception:
+                logging.exception("重建前停止本地 TTS 服务失败")
+        from pet.voice_chat.tts_service import GptSovitsServiceManager
+        mgr = GptSovitsServiceManager(
+            service_dir=service_dir, url=url,
+            status_path=str(self.config.dir / "voice-tts-service.json"),
+            log=lambda msg: logging.info("[voice-tts] %s", msg),
+        )
+        self._tts_service_manager = mgr
+        self._tts_manager_key = (service_dir, url)
+        return mgr
+
+    def _sync_tts_service_lifecycle(self, *, wanted: bool) -> None:
+        """本地合成服务随语音对话启停：仅 gpt_sovits 后端 + autostart 才拉起；
+        云后端/关闭/退出只 stop_owned（用户自启的服务绝不接管绝不杀）。"""
+        backend = self.config.get("voice_chat_tts_backend") or "doubao_cloud"
+        if (wanted and backend == "gpt_sovits"
+                and bool(self.config.get("voice_chat_tts_autostart", True))):
+            try:
+                self._ensure_tts_service_manager().ensure_running()
+            except Exception:
+                logging.exception("本地 TTS 服务启动失败")
+        else:
+            mgr = getattr(self, "_tts_service_manager", None)
+            if mgr is not None:
+                try:
+                    mgr.stop_owned()
+                except Exception:
+                    logging.exception("停止本地 TTS 服务失败")
 
     def toggle_voice_chat_mode(self) -> None:
         """「启用/关闭语音对话」开关（右键菜单/全局热键同一条入口）。"""
@@ -3488,6 +3530,8 @@ class AppShell:
                 logging.exception("退出时停止语音对话服务失败")
             self.voice_chat_service = None
             self._voice_chat_started = False
+        # 本地合成服务随桌宠退出（仅本进程自拉起的；用户自启的不接管不杀）。
+        self._sync_tts_service_lifecycle(wanted=False)
         # 退出收口：停掉本进程自拉起的 dsh web（父进程退出不带走 CREATE_NO_WINDOW
         # 的子进程，实机确认桌宠退出后 node 仍活着——只能由宿主自己收）。
         # 只杀自拉起登记表里且命令行复核通过的那个：用户手动起的实例不受影响。
@@ -3610,6 +3654,12 @@ class AppShell:
                         logging.debug("测试收口语音对话服务失败", exc_info=True)
                     shell.voice_chat_service = None
                     shell._voice_chat_started = False
+                mgr = getattr(shell, "_tts_service_manager", None)
+                if mgr is not None:
+                    try:
+                        mgr.stop_owned()
+                    except Exception:
+                        logging.debug("测试收口本地 TTS 服务失败", exc_info=True)
                 if getattr(shell, "instance", None) is not None:
                     win = getattr(shell.instance, "win", None)
                     lib = getattr(win, "lib", None)

@@ -202,6 +202,11 @@ class VoiceChatSettingsPage(QWidget):
         self.tts_url_edit = QLineEdit(self)
         self.tts_url_edit.setPlaceholderText("http://127.0.0.1:9880（GPT-SoVITS api_v2）")
 
+        self.tts_autostart_check = ToggleSwitch(self)
+        self.tts_service_dir_edit = QLineEdit(self)
+        self.tts_service_dir_edit.setPlaceholderText(
+            "GPT-SoVITS 整合包目录，如 D:/GPT-SoVITS-v5（留空＝不管理服务）")
+
         self.tts_model_gpt_edit = QLineEdit(self)
         self.tts_model_gpt_edit.setPlaceholderText("GPT 权重文件，如 D:/GPT-SoVITS/…/m.ckpt")
 
@@ -339,6 +344,18 @@ class VoiceChatSettingsPage(QWidget):
                         self.tts_url_edit,
                     ),
                     self._row(
+                        "voice_chat_tts_autostart",
+                        "服务随桌宠启停",
+                        "开启语音对话时自动拉起本地合成服务，退出时带走（外部自启的服务不接管）。",
+                        self.tts_autostart_check,
+                    ),
+                    self._row(
+                        "voice_chat_tts_service_dir",
+                        "服务目录",
+                        "GPT-SoVITS 整合包根目录（含 runtime 与 api_v2.py）；状态见本页顶部。",
+                        self.tts_service_dir_edit,
+                    ),
+                    self._row(
                         "voice_chat_tts_model_gpt",
                         "GPT 权重路径",
                         "本地模型的 GPT 部分；换模型只改这里。",
@@ -451,6 +468,8 @@ class VoiceChatSettingsPage(QWidget):
         self._set_row_visible("voice_chat_tts_voice", cloud_tts)
         for key in (
             "voice_chat_tts_url",
+            "voice_chat_tts_autostart",
+            "voice_chat_tts_service_dir",
             "voice_chat_tts_model_gpt",
             "voice_chat_tts_model_sovits",
             "voice_chat_tts_ref_audio",
@@ -527,6 +546,8 @@ class VoiceChatSettingsPage(QWidget):
             clean_choice(get("voice_chat_tts_backend", DEFAULT_TTS_BACKEND), TTS_BACKENDS, DEFAULT_TTS_BACKEND)
         )
         self.tts_url_edit.setText(clean_text(get("voice_chat_tts_url", DEFAULT_TTS_URL)))
+        self.tts_autostart_check.setChecked(clean_flag(get("voice_chat_tts_autostart", True), True))
+        self.tts_service_dir_edit.setText(clean_text(get("voice_chat_tts_service_dir", "")))
         self.tts_model_gpt_edit.setText(clean_text(get("voice_chat_tts_model_gpt", "")))
         self.tts_model_sovits_edit.setText(clean_text(get("voice_chat_tts_model_sovits", "")))
         self.tts_ref_audio_edit.setText(clean_text(get("voice_chat_tts_ref_audio", "")))
@@ -589,6 +610,8 @@ class VoiceChatSettingsPage(QWidget):
 
         set_value("voice_chat_tts_backend", self.tts_backend_select.currentData() or DEFAULT_TTS_BACKEND)
         set_value("voice_chat_tts_url", self.tts_url_edit.text().strip())
+        set_value("voice_chat_tts_autostart", self.tts_autostart_check.isChecked())
+        set_value("voice_chat_tts_service_dir", self.tts_service_dir_edit.text().strip())
         set_value("voice_chat_tts_model_gpt", self.tts_model_gpt_edit.text().strip())
         set_value("voice_chat_tts_model_sovits", self.tts_model_sovits_edit.text().strip())
         set_value("voice_chat_tts_ref_audio", self.tts_ref_audio_edit.text().strip())

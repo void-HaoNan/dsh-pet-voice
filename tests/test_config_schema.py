@@ -182,6 +182,8 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "voice_chat_tts_ref_text",
         "voice_chat_tts_language",
         "voice_chat_tts_voice",
+        "voice_chat_tts_autostart",
+        "voice_chat_tts_service_dir",
         "voice_chat_input_device",
         "voice_chat_output_device",
         "voice_chat_interrupt_enabled",
@@ -279,6 +281,9 @@ SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "ch
 # 蓝图 §5.1 定稿；全部进程级全局键，默认关/云后端/设备 -1）。白名单 169 → 194
 # （按 `RELOAD_WHITELIST_SNAPSHOT` 的实测字面量计；上面历次注释末值 162 是更早口径，
 # 与本批无关，这里按真实字面量校正）。
+# 2026-12-17 加本地 TTS 服务生命周期 2 键（voice_chat_tts_autostart 默认 True /
+# _tts_service_dir 默认 ""，蓝图 §3.85：随桌宠启停 GPT-SoVITS、空 = 不管理本地
+# 服务），白名单 194 → 196。
 DEFAULTS_SNAPSHOT = RELOAD_WHITELIST_SNAPSHOT | SPECIAL_CASED_KEYS
 
 
@@ -333,9 +338,10 @@ def test_special_cased_keys_are_the_only_difference(tmp_path):
 
 
 # --------------------------------------- 实时语音对话 + 直播弹幕（蓝图 §5.1）
-# 25 个**进程级全局键**（不进 PER_SLOT_SETTING_KEYS：麦克风/播放/后端都是单份，
+# 27 个**进程级全局键**（不进 PER_SLOT_SETTING_KEYS：麦克风/播放/后端都是单份，
 # 每宠各存一份就是双真值）。默认值必须让"未启用"时与改动前逐位相同：
-# 总开关关、弹幕平台 off、设备 -1（系统默认）、热键空（不抢系统键）。
+# 总开关关、弹幕平台 off、设备 -1（系统默认）、热键空（不抢系统键）、本地 TTS
+# 服务目录空（= 不管理任何本地进程；蓝图 §3.85）。
 VOICE_CHAT_KEYS = frozenset({
     "voice_chat_enabled",
     "voice_chat_asr_backend",
@@ -349,6 +355,8 @@ VOICE_CHAT_KEYS = frozenset({
     "voice_chat_tts_ref_text",
     "voice_chat_tts_language",
     "voice_chat_tts_voice",
+    "voice_chat_tts_autostart",
+    "voice_chat_tts_service_dir",
     "voice_chat_input_device",
     "voice_chat_output_device",
     "voice_chat_interrupt_enabled",
@@ -386,6 +394,10 @@ def test_voice_chat_keys_default_to_inert_values(tmp_path):
     assert cfg.data["voice_chat_asr_language"] == "zh"
     assert cfg.data["voice_chat_tts_language"] == "zh"
     assert cfg.data["voice_chat_tts_voice"] == ""
+    # 本地 TTS 服务（蓝图 §3.85）：目录空 = 不管理任何本地进程——升级用户即使
+    # autostart 默认 True 也不会凭空起进程；该标志只对「已配目录 + gpt_sovits」生效。
+    assert cfg.data["voice_chat_tts_autostart"] is True
+    assert cfg.data["voice_chat_tts_service_dir"] == ""
     # -1 = 系统默认设备（不绑定具体设备序号）
     assert cfg.data["voice_chat_input_device"] == -1
     assert cfg.data["voice_chat_output_device"] == -1
@@ -416,6 +428,8 @@ def test_dirty_voice_chat_keys_are_normalized(tmp_path):
         "voice_chat_tts_language": "",
         "voice_chat_tts_url": 42,
         "voice_chat_tts_voice": ["x"],
+        "voice_chat_tts_autostart": "false",
+        "voice_chat_tts_service_dir": 123,
         "voice_chat_input_device": "mic",
         "voice_chat_output_device": -9,
         "voice_chat_interrupt_enabled": "false",
@@ -438,6 +452,11 @@ def test_dirty_voice_chat_keys_are_normalized(tmp_path):
     assert cfg.data["voice_chat_tts_language"] == "zh", "空语言串回 zh"
     assert cfg.data["voice_chat_tts_url"] == ""
     assert cfg.data["voice_chat_tts_voice"] == ""
+    # 'false' 不得被 bool() 误开（autostart=True 的默认值下尤其致命：会把
+    # 用户明确关掉的「随桌宠启停」重新打开）
+    assert cfg.data["voice_chat_tts_autostart"] is False
+    # 非字符串（数字/容器）回 ""= 不管理本地服务，而不是 stringify 成假路径
+    assert cfg.data["voice_chat_tts_service_dir"] == ""
     assert cfg.data["voice_chat_input_device"] == -1
     assert cfg.data["voice_chat_output_device"] == -1
     assert cfg.data["voice_chat_interrupt_enabled"] is False
@@ -464,6 +483,8 @@ def test_voice_chat_legal_values_are_kept(tmp_path):
         voice_chat_tts_language="ja",
         voice_chat_tts_url="http://127.0.0.1:9988",
         voice_chat_tts_ref_text="  中文参考文本  ",
+        voice_chat_tts_autostart=False,
+        voice_chat_tts_service_dir=r"  D:\GPT-SoVITS-v5  ",
         voice_chat_input_device=3,
         voice_chat_output_device=0,
         voice_chat_endpoint_short_ms=200,
@@ -479,6 +500,9 @@ def test_voice_chat_legal_values_are_kept(tmp_path):
     assert cfg.data["voice_chat_tts_language"] == "ja"
     assert cfg.data["voice_chat_tts_url"] == "http://127.0.0.1:9988"
     assert cfg.data["voice_chat_tts_ref_text"] == "中文参考文本"
+    assert cfg.data["voice_chat_tts_autostart"] is False
+    # 路径去首尾空白（该值直接进 Popen(cwd=...)，尾随空格就是「目录不存在」）
+    assert cfg.data["voice_chat_tts_service_dir"] == r"D:\GPT-SoVITS-v5"
     assert cfg.data["voice_chat_input_device"] == 3
     assert cfg.data["voice_chat_output_device"] == 0
     assert cfg.data["voice_chat_endpoint_short_ms"] == 200
@@ -507,6 +531,11 @@ def test_set_normalizes_voice_chat_keys(tmp_path):
     assert cfg.data["voice_chat_danmaku_batch_window_ms"] == 0
     cfg.set("hotkey_voice_chat", "ctrl+alt+v")
     assert cfg.data["hotkey_voice_chat"] == "Ctrl+Alt+V"
+    # 局部 TTS 服务两键同样受 set() 归一（设置页写回不得绕过钳制）
+    cfg.set("voice_chat_tts_autostart", "false")
+    assert cfg.data["voice_chat_tts_autostart"] is False
+    cfg.set("voice_chat_tts_service_dir", 42)
+    assert cfg.data["voice_chat_tts_service_dir"] == ""
 
 
 def test_voice_chat_keys_survive_save_and_reload(tmp_path):
@@ -529,6 +558,18 @@ def test_voice_chat_keys_survive_save_and_reload(tmp_path):
     assert loaded.data["voice_chat_danmaku_platform"] == "douyin"
     assert loaded.data["voice_chat_danmaku_room_id"] == "88888"
     assert loaded.data["hotkey_voice_chat"] == "Ctrl+Alt+V"
+
+
+def test_voice_chat_tts_service_keys_survive_save_and_reload(tmp_path):
+    """本地 TTS 服务两键落盘→重读：路径不被白名单丢掉、不被归一化改写。"""
+    cfg = Config(base=tmp_path)
+    cfg.set("voice_chat_tts_autostart", False)
+    cfg.set("voice_chat_tts_service_dir", r"D:\GPT-SoVITS-v5")
+    assert cfg.save() is True
+
+    loaded = Config(base=tmp_path)
+    assert loaded.data["voice_chat_tts_autostart"] is False
+    assert loaded.data["voice_chat_tts_service_dir"] == r"D:\GPT-SoVITS-v5"
 
 
 # ---------------------------------------------------------------- #129 脏值归一化

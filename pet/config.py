@@ -1387,6 +1387,11 @@ class Config:
             "voice_chat_tts_ref_text": "",  # 参考音频对应的文本
             "voice_chat_tts_language": "zh",  # 合成语言
             "voice_chat_tts_voice": "",  # 豆包云音色 id（空 = 后端默认音色）
+            # —— 本地 TTS 服务生命周期（蓝图 §3.85；云后端不启停任何本地进程）——
+            # 随桌宠启停只在「语音对话开 + 后端 gpt_sovits + 目录已配」时生效，
+            # 目录空 = 完全不管理本地服务：autostart 默认 True 也不会凭空起进程。
+            "voice_chat_tts_autostart": True,
+            "voice_chat_tts_service_dir": "",  # GPT-SoVITS 整合包目录（如 D:\GPT-SoVITS-v5）
             # -1 = 系统默认设备（不绑定具体设备序号，换机器/换耳机不用改配置）
             "voice_chat_input_device": -1,
             "voice_chat_output_device": -1,
@@ -1713,6 +1718,8 @@ class Config:
             "voice_chat_tts_ref_text",
             "voice_chat_tts_language",
             "voice_chat_tts_voice",
+            "voice_chat_tts_autostart",
+            "voice_chat_tts_service_dir",
             "voice_chat_input_device",
             "voice_chat_output_device",
             "voice_chat_interrupt_enabled",
@@ -2187,6 +2194,12 @@ class Config:
             self.data.get("voice_chat_tts_language"))
         self.data["voice_chat_tts_voice"] = _clean_voice_chat_text(
             self.data.get("voice_chat_tts_voice"), 120)
+        # 本地 TTS 服务：布尔走标准闸（'false' 不得被 bool() 误开）；目录是路径，
+        # 去首尾空白后按文本上限截断，非字符串回 ""（= 不管理本地服务）。
+        self.data["voice_chat_tts_autostart"] = _bool_or_default(
+            self.data.get("voice_chat_tts_autostart"), True)
+        self.data["voice_chat_tts_service_dir"] = _clean_voice_chat_text(
+            self.data.get("voice_chat_tts_service_dir"))
         self.data["voice_chat_input_device"] = int(_float_or_default(
             self.data.get("voice_chat_input_device"), -1.0, -1.0,
             VOICE_CHAT_DEVICE_MAX_INDEX))
@@ -2442,13 +2455,16 @@ class Config:
             "todo_reminder_lead_minutes",
             "todo_reminder_speak",
             # 实时语音对话 + 直播弹幕：布尔/枚举/数值/设备/热键需要归一化（freetext
-            # 的 URL/路径/参考文本没有可归一的东西，不进这个触发集合）。
+            # 的 URL/路径/参考文本没有可归一的东西，不进这个触发集合——例外是
+            # service_dir：它直接进 Popen(cwd=...)，尾随空格就是「目录不存在」）。
             "voice_chat_enabled",
             "voice_chat_asr_backend",
             "voice_chat_asr_language",
             "voice_chat_tts_backend",
             "voice_chat_tts_language",
             "voice_chat_tts_voice",
+            "voice_chat_tts_autostart",
+            "voice_chat_tts_service_dir",
             "voice_chat_input_device",
             "voice_chat_output_device",
             "voice_chat_interrupt_enabled",

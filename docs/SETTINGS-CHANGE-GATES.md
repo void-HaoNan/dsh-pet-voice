@@ -83,6 +83,60 @@ recovery
 
 ## 变更记录
 
+### 2026-12-17（第三笔）— 本地 TTS 服务生命周期：登记 2 个全局键（蓝图 §3.85）
+
+用户指令：本地 GPT-SoVITS 应当**随桌宠启停**，状态一眼可见。本刀只做 **config 侧
+登记**（默认值、reload 白名单、`set()` 归一集合、`_normalize_pet_settings`、测试
+快照）：`pet/voice_chat/tts_service.py` 的 `GptSovitsServiceManager`、AppShell 的
+启停分支与「语音对话」域顶部状态行由并行工单落地，设置页两行随该工单装配。键表
+定稿见 `IMPLEMENTATION-BLUEPRINT.md` §3.85 末段。
+
+| 项 | 本刀口径 |
+|---|---|
+| setting_id | `voice_chat_tts_autostart` / `voice_chat_tts_service_dir`（按蓝图 §3.85 原文命名） |
+| domain_id / group_id | 既有「语音对话」一级域（`voice_chat`）的 `voice_chat` 组（2026-12-17 第二笔已独立成域）。不新开域、不新开组：这是既有「合成后端 = gpt_sovits」那一组的生命周期参数 |
+| title / description / search_aliases | 行文案由设置页工单写（本刀不建控件）；建议别名：本地合成服务 / GPT-SoVITS / 服务目录 / 随桌宠启停 / TTS 服务。**别名与行文案不复制到 config 层** |
+| default | `voice_chat_tts_autostart` = `True`（布尔，`_bool_or_default`）；`voice_chat_tts_service_dir` = `""`（`_clean_voice_chat_text`，≤500）。**目录空 = 完全不管理本地服务**：autostart 默认 True 也不会凭空起进程，升级用户行为与改动前逐位相同 |
+| capability_requirement / platform_availability | 三端同建、无新 `sys.platform` 分支（发现与启停的真实实现挂在 `tts_service.py`，Windows 上是 `runtime\python.exe` + `CREATE_NO_WINDOW`）。能力取决于：`voice_chat_enabled` 开、后端 `gpt_sovits`、目录真有 `api_v2.py`；端口上已有服务（用户自启）时只读不接管 |
+| disclosure_level | 均 `advanced`：`autostart` 是本地进程的生命周期策略、`service_dir` 是实现路径（蓝图 §0 的「专家参数」口径）；两行都在 advanced 披露里给风险说明 |
+| dependency | 三层门控：`feature_activation` 的 `voice_chat` 模块 → `voice_chat_enabled` 总开关 → `voice_chat_tts_backend == gpt_sovits`。`voice_chat_tts_autostart` 只在 `voice_chat_tts_service_dir` 非空时才有意义（空目录 = 不管理）；云后端不启停任何本地进程。服务地址仍取既有 `voice_chat_tts_url`，本刀不新增 URL 键 |
+| preview_target | 无（本刀无 UI，不维护演示专用副本）；状态行预览随设置页工单落地 |
+| commit_policy | `immediate`——随设置窗关闭的既有 `_write_config` 写回，不新增写盘路径。生效时机由消费方决定：manager 懒构建时读 config（蓝图 §3.85），本刀不承诺运行期热切换 |
+| migration | **新键**：老配置缺省 → 取默认（`service_dir` 空 ⇒ 不动任何本地进程，升级即无感）。`Config.reload` 白名单与 `set()` 归一集合同步登记；`tests/test_config_schema.py` 的 `RELOAD_WHITELIST_SNAPSHOT`（实测 194 → **196**）与 `DEFAULTS_SNAPSHOT` 钉住。显式 `null` **不采纳**（不在 `_NULL_ACCEPTING_KEYS`）：视为「磁盘没提供」保留内存现值。回滚方向：从 `_initial_data` 与白名单摘掉这两键后，磁盘上的值作为表外键在下次保存时被丢弃（与历次键退役同规） |
+| recovery | 无需专门恢复路径：目录不存在/脚本缺失由消费方报 `failed` + 可见原因（不崩、不改其它键）；脏值在 `Config()` 构造时归一化（`'false'`→False、非字符串→`""`），不会阻断启动或独立设置页 |
+
+键清单与默认值（`pet/config.py::Config._initial_data`；归一化见
+`_normalize_pet_settings`）：
+
+| 键 | 默认 | 取值 / 归一化 |
+|---|---|---|
+| `voice_chat_tts_autostart` | `True` | 布尔（`_bool_or_default`）；随桌宠启停 GPT-SoVITS，仅对「语音对话开 + `gpt_sovits` + 目录已配」生效 |
+| `voice_chat_tts_service_dir` | `""` | GPT-SoVITS 整合包目录（如 `D:\GPT-SoVITS-v5`）；`_clean_voice_chat_text`（去首尾空白，≤500）；空/非字符串回 `""` = 不管理本地服务 |
+
+默认值理由（准入第 3 条「有可靠默认值」）：
+
+- **`autostart` 默认 True**：这是**重启级别**的开关，语义是「桌宠起来时我把服务也带起来」
+  ——用户已明确要求随桌宠启停；默认关等于让用户每次手动开服务，属于把产品该做的事
+  丢回给用户。
+- **`service_dir` 默认空**：安全的闸不是 autostart，而是目录。空的目录表示「用户没告诉
+  我装在哪」，此时**绝不猜路径、绝不扫盘、绝不起进程**——所以 True 的默认值不会给
+  升级用户带来任何新进程、新端口、新磁盘访问。本机实际路径（`D:\GPT-SoVITS-v5`）写进
+  用户 config，**不写死在代码里**。
+- **为什么不复用 `tts_url` 推断目录**：URL 只有 host:port，反推不出整合包根目录；猜错
+  目录的代价是启动一个假的 python 进程。宁可空着。
+
+准出对应（本刀只适用与 config 登记相关的条目）：
+
+1. **契约**：键、默认值、归属、依赖、平台可见性、披露层级、保存语义逐条见上表；
+   新键无旧键/旧入口迁移问题；失败面只有写盘失败（走既有设置窗关闭闸门）与服务
+   不可用（只降级为「没有声音」，不改其它键）。
+2. **TDD**：`tests/test_config_schema.py` 先红后绿——快照（白名单 194 → 196）与 6 条
+   聚焦用例（默认值、脏值归一、合法值保留、`set()` 归一、落盘→重读往返）共
+   **7 failed → 74 passed**；ruff 全绿。全量套件未跑（按合并批门禁口径留给批收口）。
+3. **布局与可访问性**：本刀无 UI 改动（不新增/移动/删除任何控件或行）。
+4. **跨平台**：产品代码无新平台分支（本刀只动 config 归一化）；真实 GUI 验收不适用。
+5. **视觉与文档**：本记录即变更记录；蓝图 §3.85 已定稿键名与默认值，实现与文档同批落地。
+
 ### 2026-12-17（第二笔）— 「语音对话」迁出「语音」域，成为独立一级域（无新增键）
 
 用户指令（本轮痛点）：**功能页开一次 + 语音域翻找一次太繁琐**，要一步直达；并指定

@@ -30,11 +30,29 @@
 键」回落查 ``Config._initial_data()`` 查不到它，整行不参与默认值标记/单项重置；保存链
 只走本模块的 :func:`write_to_config`（对话框不按行键泛写），所以它永远不会被当配置键
 写盘（``tests/test_feature_modules_gating.py`` 的「不写回」用例盯着这一点）。
+
+**激活态页顶的本地合成服务状态行**（2026-12-17，蓝图 §3.85）：设置是独立进程，
+本地 GPT-SoVITS 由主进程起停，所以这里只是**只读观察窗**——读主进程写的
+``voice-tts-service.json``（state/pid/owned/url/reason/updated_at）+ 现场 TCP 探测
+（0.5s 超时），每 2 秒刷新一次，且**只在状态行真正可见时跑**：切到别的域或关窗就
+停表，不在后台空转。判 running/stopped **以探测为准**（文件里的 running 可能已过时，
+服务可能已经退出）；starting/failed/owned 这类「进程自己的说法」只能从文件取。
+状态行不写任何配置键、不是设置项——所以它挂在 ``SettingsSection`` 之外，也不参与
+默认值标记/单项重置。文案映射是纯函数 :func:`status_text`，控件只做投递与呈现。
 """
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+import json
+import os
+import socket
+import threading
+from pathlib import Path
+from urllib.parse import urlparse
+
+import shiboken6
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from .feature_activation import is_active, pending_enabled
 from .settings_widgets import SettingRow, SettingsSection, ToggleSwitch
@@ -50,6 +68,246 @@ SECTION_TITLE = "语音对话"
 #: 本域作用的模块 id（``features.FEATURES`` 里的键）。
 FEATURE_ID = "voice_chat"
 
+# ---------------------------------------------------------------- 本地合成服务状态
+#: 主进程写的状态文件名（``tts_service.GptSovitsServiceManager`` 是唯一写者，原子替换）。
+STATE_FILE_NAME = "voice-tts-service.json"
+
+#: 状态文件里的合法 state（其余值按「没有状态」处理，不猜）。
+VALID_STATES = frozenset({"starting", "running", "stopped", "failed"})
+
+#: TCP 探测地址（``voice_chat_tts_url``）的兜底：与 config.py 默认值同值。
+DEFAULT_TTS_URL = "http://127.0.0.1:9880"
+TTS_URL_KEY = "voice_chat_tts_url"
+SERVICE_DIR_KEY = "voice_chat_tts_service_dir"
+
+#: 探测超时：本机 loopback 的 connect 要么立刻成功、要么立刻拒绝；0.5s 只兜极端情况。
+PROBE_TIMEOUT_S = 0.5
+#: 刷新间隔（用户指令：2 秒；只在状态行可见期间跑）。
+REFRESH_INTERVAL_MS = 2000
+
+STATUS_PREFIX = "本地合成服务："
+STATUS_RUNNING_OWNED = "运行中（桌宠管理）"
+STATUS_RUNNING_EXTERNAL = "运行中（外部启动）"
+STATUS_STARTING = "启动中…（模型加载约 15 秒）"
+STATUS_STOPPED = "已停止（开启语音对话时自动启动）"
+STATUS_NO_SERVICE_DIR = "未配置服务目录（设置项 voice_chat_tts_service_dir）"
+
+#: 每种状态下面那句「接下来该做什么」；主文案讲状态，提示讲出路。
+STATUS_HINTS = {
+    "running_owned": "服务由桌宠启动：停掉语音对话或退出桌宠时，它跟着一起停。",
+    "running_external": "这个服务是你自己启动的，桌宠只使用它，不会替你关掉。",
+    "starting": "桌宠刚在后台启动 GPT-SoVITS，模型加载完就能合成，不需要操作。",
+    "stopped": "打开语音对话时桌宠会自动启动它；也可以先自己启动 GPT-SoVITS。",
+    "failed": "看服务目录里的启动日志，改好后重新打开语音对话再试一次。",
+    "no_dir": "在「语音对话」的设置里填好服务目录，桌宠才能替你启动它。",
+}
+
+
+def state_file_path(config=None) -> Path:
+    """状态文件位置：优先配置目录（打包变体各用各的），没有配置对象时按共享目录。"""
+    base = getattr(config, "dir", None)
+    if base:
+        return Path(base) / STATE_FILE_NAME
+    appdata = os.environ.get("APPDATA") or str(Path.home())
+    return Path(appdata) / "dsh-pet-standalone" / STATE_FILE_NAME
+
+
+def read_state_file(path) -> dict:
+    """读状态文件；缺失/损坏/未知 state 一律返回空 dict（降级，不抛）。"""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("state") not in VALID_STATES:
+        return {}
+    return data
+
+
+def service_address(url: str) -> tuple[str, int] | None:
+    """URL → (host, port)；解析不出可用地址时返回 ``None``（调用方按「不在跑」处理）。"""
+    text = str(url or "").strip() or DEFAULT_TTS_URL
+    try:
+        parsed = urlparse(text if "://" in text else f"http://{text}")
+        host = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:
+        return None
+    if not host:
+        return None
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    return host, int(port)
+
+
+def probe_service(url: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
+    """端口是否在监听（api_v2 起来即监听；模型没加载完也照样算「在跑」）。"""
+    address = service_address(url)
+    if address is None:
+        return False
+    try:
+        with socket.create_connection(address, timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def status_text(probe_running, state, service_dir) -> tuple[str, str]:
+    """状态映射（纯函数）：``(主文案, 提示)``。
+
+    ``probe_running``：``True``/``False`` 是现场探测结论，``None`` 表示「还没测」
+    （首帧只按文件回报，避免每次刷新先闪一下「已停止」）。判 running/stopped 以探测
+    为准；starting/failed/owned 从文件取。没有服务目录且没有更具体的运行时说法时，
+    才说「未配置服务目录」——那是用户唯一能动手的出路。
+    """
+    raw = state if isinstance(state, dict) else {}
+    name = str(raw.get("state") or "")
+    if name not in VALID_STATES:
+        name = ""
+    owned = bool(raw.get("owned"))
+    reason = str(raw.get("reason") or "").strip()
+    has_dir = bool(str(service_dir or "").strip())
+
+    if probe_running is True:
+        if owned and name in ("running", "starting"):
+            return STATUS_PREFIX + STATUS_RUNNING_OWNED, STATUS_HINTS["running_owned"]
+        # 文件说 failed/stopped 但端口在听：以探测为准，按用户自启处理（桌宠不接管）
+        return STATUS_PREFIX + STATUS_RUNNING_EXTERNAL, STATUS_HINTS["running_external"]
+    if name == "starting":
+        return STATUS_PREFIX + STATUS_STARTING, STATUS_HINTS["starting"]
+    if name == "failed":
+        return STATUS_PREFIX + f"启动失败：{reason or '未知原因'}", STATUS_HINTS["failed"]
+    if probe_running is None and name == "running":
+        # 首帧：文件说在跑就照实说在跑（owned 决定是谁管理的），探测结果随即校正
+        key = "running_owned" if owned else "running_external"
+        text = STATUS_RUNNING_OWNED if owned else STATUS_RUNNING_EXTERNAL
+        return STATUS_PREFIX + text, STATUS_HINTS[key]
+    if has_dir:
+        return STATUS_PREFIX + STATUS_STOPPED, STATUS_HINTS["stopped"]
+    return STATUS_PREFIX + STATUS_NO_SERVICE_DIR, STATUS_HINTS["no_dir"]
+
+
+class _ProbeSignals(QObject):
+    """worker → GUI 的投递载体：``(generation, 端口是否在听)``。"""
+
+    ready = Signal(int, bool)
+
+
+def _deliver(signals, generation: int, running: bool) -> None:
+    """worker 线程唯一出口：控件先一步销毁就丢结果，绝不碰已删对象。
+
+    口径与 ``chat/settings_dialog``、``context_menus/shared`` 相同（``isValid`` 挡「已删」，
+    ``try/except`` 挡「判断后、emit 前被删」的竞态）。
+    """
+    if not shiboken6.isValid(signals):
+        return
+    try:
+        signals.ready.emit(generation, running)
+    except RuntimeError:
+        pass
+
+
+class ServiceStatusBanner(QWidget):
+    """激活态页顶的只读状态行：一句状态 + 一句提示。
+
+    可见才刷新：``showEvent`` 立刻读一次并起表，``hideEvent`` 停表并**作废在飞探测**
+    （切到别的域/关窗后，迟到的结果不许再改文案——这就是「不在后台空转」的可验证面）。
+    刷新沿用上一次探测结论，直到新结论回来：外部服务在线时不会每 2 秒闪一次「已停止」。
+    """
+
+    def __init__(self, config, *, state_path=None, parent=None):
+        super().__init__(parent)
+        self.setObjectName("voiceChatServiceStatus")
+        self._config = config
+        self._state_path = Path(state_path) if state_path is not None else state_file_path(config)
+        self._last_state: dict = {}
+        self._last_running: bool | None = None
+        self._generation = 0
+        self._probe_thread: threading.Thread | None = None
+        self._signals = _ProbeSignals(self)
+        self._signals.ready.connect(self._on_probe_ready)
+
+        self.status_label = QLabel(self)
+        self.status_label.setObjectName("voiceChatServiceStatusText")
+        self.status_label.setWordWrap(True)
+        self.status_label.setAccessibleName("本地合成服务状态")
+        self.hint_label = QLabel(self)
+        self.hint_label.setObjectName("settingHint")
+        self.hint_label.setWordWrap(True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        layout.addWidget(self.status_label)
+        layout.addWidget(self.hint_label)
+
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.setInterval(REFRESH_INTERVAL_MS)
+        self.refresh_timer.timeout.connect(self.refresh)
+        self._render()
+
+    # ------------------------------------------------------------ 只读配置
+    def _config_value(self, key: str, default: str = "") -> str:
+        config = self._config
+        raw = config.get(key, default) if config is not None else default
+        return str(raw or "").strip()
+
+    def _url(self) -> str:
+        return self._config_value(TTS_URL_KEY, DEFAULT_TTS_URL) or DEFAULT_TTS_URL
+
+    # ------------------------------------------------------------ 刷新
+    def refresh(self) -> None:
+        """读一次状态文件并起一次后台探测（同步段只有一次小文件读，不做 socket）。"""
+        self._last_state = read_state_file(self._state_path)
+        self._render()
+        self._start_probe()
+
+    def _render(self) -> None:
+        text, hint = status_text(
+            self._last_running, self._last_state, self._config_value(SERVICE_DIR_KEY)
+        )
+        self.status_label.setText(text)
+        self.hint_label.setText(hint)
+        self.setToolTip(
+            f"服务地址：{self._url()}\n"
+            f"状态文件：{self._state_path}（主进程写，这里只读）"
+        )
+
+    def _start_probe(self) -> None:
+        thread = self._probe_thread
+        if thread is not None and thread.is_alive():
+            return  # 上一轮还没回来：沿用旧结论，不排队
+        self._generation += 1
+        generation = self._generation
+        url = self._url()
+        signals = self._signals
+
+        def worker() -> None:
+            _deliver(signals, generation, probe_service(url))
+
+        self._probe_thread = threading.Thread(
+            target=worker, name="voice-tts-status-probe", daemon=True)
+        self._probe_thread.start()
+
+    def _on_probe_ready(self, generation: int, running: bool) -> None:
+        if generation != self._generation:
+            return  # 已隐藏或已换代：迟到的结论作废
+        self._last_running = bool(running)
+        self._render()
+
+    def _stop(self) -> None:
+        self.refresh_timer.stop()
+        self._generation += 1
+
+    # ------------------------------------------------------------ 可见性
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self.refresh()
+        self.refresh_timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().hideEvent(event)
+        self._stop()
+
 
 class VoiceChatDomain(QWidget):
     """「语音对话」域页：激活态挂语音对话页的行，未激活态只挂启用开关。"""
@@ -62,11 +320,18 @@ class VoiceChatDomain(QWidget):
         #: 未激活态的启用行（激活态为 ``None``）。
         self.activate_row: SettingRow | None = None
         self.activate_toggle: ToggleSwitch | None = None
+        #: 激活态页顶的本地合成服务状态行（未激活态为 ``None``：只留启用开关）。
+        self.status_banner: ServiceStatusBanner | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
         if self._active:
+            # 云后端不管理本地服务，状态行只对本地后端有意义（产品裁定 2026-12-17）
+            backend = dialog.config.get("voice_chat_tts_backend") or "doubao_cloud"
+            if backend == "gpt_sovits":
+                self.status_banner = ServiceStatusBanner(dialog.config, parent=self)
+                layout.addWidget(self.status_banner)
             rows = self._page_rows()
             if rows:
                 layout.addWidget(SettingsSection(SECTION_TITLE, rows, self))

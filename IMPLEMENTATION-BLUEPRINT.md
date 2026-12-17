@@ -161,6 +161,26 @@
 - **验证门**：单测（检测器状态机/端点 reset/打断编排/pump 门控/僵尸回调）+ 实机「插话→静音」<300ms、
   转听新句、附和不触发、回声不自激（factor 实机调优）；验证表项 10 收口。
 
+### 3.85 本地 TTS 服务生命周期 + 状态显示（2026-12-17 用户指令：随桌宠启停、状态清晰）
+
+- **`pet/voice_chat/tts_service.py` `GptSovitsServiceManager`**（主进程持有）：
+  - `probe()`：TCP 连 url  host:port 判在跑（api_v2 起来即监听，模型加载完才能合成—— readiness 以 TCP+HTTP 探测）。
+  - `ensure_running()`：端口已在跑→state=running/owned=False（**用户自启的服务绝不接管/绝不杀**）；
+    未跑且 autostart 开且 service_dir 配了→后台线程 Popen（`runtime\python.exe api_v2.py -a <host> -p <port>`，
+    cwd=service_dir，CREATE_NO_WINDOW）→state=starting→轮询就绪（≤180s，模型加载实测 ~15s）→running/owned=True；
+    超时/异常→failed+reason。**不阻塞 UI 线程**。
+  - `stop_owned()`：仅 owned=True 时 terminate（+wait/kill 兜底）；退出/停语音对话时调。
+  - 状态落盘 `AppData/dsh-pet-standalone/voice-tts-service.json`：
+    `{state: starting|running|stopped|failed, pid, owned, url, reason, updated_at}`（主进程唯一写者）。
+- **AppShell**：`_sync_voice_chat_service` 启动分支且 backend=gpt_sovits → manager.ensure_running()；
+  停止/退出分支 → stop_owned()。manager 懒构建（service_dir/url 从 config）。
+- **设置「语音对话」域顶部状态行**（独立进程只读）：读状态文件 +  live TCP probe（probe 优先判 running/stopped，
+  starting/failed/owned 从文件）；QTimer 2s 刷新（对话框开着才跑）；文案：
+  「本地合成服务：运行中（桌宠管理）/ 运行中（外部启动）/ 启动中… / 已停止 / 启动失败：<reason> / 未配置服务目录」。
+- **新配置键**：`voice_chat_tts_autostart`(True) / `voice_chat_tts_service_dir`("")——准入表+快照同步；
+  本机预填 `D:\GPT-SoVITS-v5`（用户机实际路径，写 config 不写死代码）。
+- 云后端不启停任何本地服务。服务目录不存在/脚本缺失→failed 可见原因，不崩。
+
 ### 3.9 编排器 `service.py`
 - `VoiceChatService`（非 QObject，AppShell 持引用，无主 QTimer）：状态机 idle/listening/thinking/speaking；
   组装 mic→endpoint→asr→ChatService→tts→player→bubble；generation 令牌贯穿；`start()/stop()/toggle()/apply_config()`。

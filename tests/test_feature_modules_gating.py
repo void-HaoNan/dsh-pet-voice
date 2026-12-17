@@ -2455,7 +2455,8 @@ def _voice_chat_domain_keys(dlg) -> list[str]:
 
 
 def test_voice_chat_rows_move_to_their_own_domain_when_active(tmp_path, monkeypatch):
-    """激活态：20 行整组落在「语音对话」域（紧随「语音」），「语音」域恢复原貌。"""
+    """激活态：22 行整组落在「语音对话」域（紧随「语音」），「语音」域恢复原貌。
+    2026-12-17 服务生命周期批 +2 行（autostart/service_dir）。"""
     _freeze_with_voice_chat()
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
@@ -2466,7 +2467,7 @@ def test_voice_chat_rows_move_to_their_own_domain_when_active(tmp_path, monkeypa
         page = _domain_page(dlg, "语音对话")
         voice_page = _domain_page(dlg, "语音")
         rows = _voice_chat_domain_rows(dlg)
-        assert len(rows) == 20, [row.objectName() for row in rows]
+        assert len(rows) == 22, [row.objectName() for row in rows]
         for row in rows:
             assert page.isAncestorOf(row), row.objectName()
             assert not voice_page.isAncestorOf(row), row.objectName()
