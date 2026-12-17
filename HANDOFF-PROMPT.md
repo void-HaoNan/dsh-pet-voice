@@ -307,3 +307,7 @@ Amadeus 本机 deepseek-flash 档实际生效的是①②④⑤⑥（投机 LLM 
   ruff 全绿；截图证据 3 张 + 两态探针 PROBE OK；验收报告 `docs/ACCEPTANCE-VOICE-PHASE5-6-2026-12-17.md`
   （我验收→用户复验对照表）+ PR 报告已登记 INDEX。批末总门禁 09:26 启动（.scratch/stage56/pytest-full.log）。
   用户授权完全自动化（09:00 指令）：我先行验收贴证据，用户回来逐项复验（实机 GUI 出声/气泡/热键留用户）。
+- **批收口（10:06）**：首轮全量 9237P/2F（新密钥行 label「豆包云密钥」抢「密钥→api_key」首命中）→
+  label 改「豆包 API Key」+ 别名「豆包密钥」专指，守卫契约未改；族复跑另抓出 QCoreApplication/QApplication
+  夹具崩溃（族隔离运行才暴露）已修。**终轮全量 9241P/16S/0F（18:23）**+ 族 ×3=159P×3 两轮 + ruff 全绿
+  → 合并 main + 推送。剩余：用户本人实机复验（验收报告 §二）；阶段 7 弹幕采集源+真实直播间；阶段 9 打包。

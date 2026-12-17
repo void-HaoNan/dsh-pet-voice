@@ -72,7 +72,7 @@
 | 子代理族复跑 | D：gating+菜单+热键+facade 等 268 passed；F：143+72+129+22+39 passed；C：46 passed |
 | 全量首轮（offscreen+干净 APPDATA，脱离会话树） | 9237 passed / 16 skipped / **2 failed**（18:25）——两红均 `test_settings_search_aliases`，归因见下 |
 | 两红归因与修复 | 新云密钥行 label「豆包云密钥」含「密钥」，按行序抢了「密钥→api_key」的既有首命中；no-chat 变体「密钥应 0 命中」前提同被打破。修复：label 按全页口径改「豆包 API Key」（settings_search 注释本就规定设置页统一写 API Key）+ ROW_ALIASES 补「豆包密钥」专指（别名⊂查询，裸「密钥」不受影响）。守卫契约未改一字，修复后 44 例绿 |
-| 全量终轮（修复后交付态） | 09:47 启动，数字待回写 |
+| 全量终轮（修复后交付态，offscreen+干净 APPDATA，脱离会话树） | **9241 passed, 16 skipped, 0 failed，1103.16s（18:23）**（09:47–10:05） |
 | 时序族满载 ×3（11 文件，全量门禁同时在跑，修复前后各一轮） | **159 passed ×3 全绿 ×2 轮**（8.12/8.73/9.51s + 8.82/8.08/8.81s） |
 
 **批末族复跑抓出并修复的崩溃**：service/barge_in/factory 测试夹具用 QCoreApplication，
