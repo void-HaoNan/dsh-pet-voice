@@ -271,3 +271,35 @@ Amadeus 本机 deepseek-flash 档实际生效的是①②④⑤⑥（投机 LLM 
 - **下一步待用户拍板**：阶段 4 打断（barge-in，方案已列：播放中开麦 + 能量/VAD 监测 + 打断编排
   ①断 LLM 流 ②generation++ 作废排队句 ③TTS 取消 ④player.reset 截断 waveOut ⑤立即重臂 ASR；
   防自激：播放期阈值抬高 + 尾 guard + 迟滞；目标「插话→静音」<300ms）或阶段 5 桌宠 UI 接入（气泡/热键/菜单/设置页）。
+
+**当前：阶段 4 打断 barge-in 进行中（2026-12-17 用户「开始」确认；分支 `feat/voice-phase4-barge-in`）**：
+- 设计定稿已回写 BLUEPRINT §3.8（能量阈一期：barge_in.py 检测器 + service 打断编排 + 播放期端点门控 +
+  端点 reset(speaking) + 僵尸回调 gen 守卫）；WP8 分期注记（真 AEC/VAP 属二期）；验证表项 10 转「进行中」。
+- 纪律：测试先行（检测器状态机/编排/pump 门控红→绿）→ 实机验证（插话→静音 <300ms + 转听 + 附和不触发 + 防自激）
+  → 三道门 → PR 报告 → 合并推送。参数注入（factor=3.0/trigger=200ms/guard=300ms），config 键属阶段 6。
+- 实机已收口（用户两轮确认「正常」「没问题」）：4 次打断 onset→静音 94–111ms（泵口径）/编排 3.8–11ms，
+  12 回合零自激（回声 RMS 94–542 < 阈 900），异步重臂修正吞字首缺陷；验证链 10/10。
+  PR 报告 `docs/PR-REPORT-VOICE-PHASE4-BARGE-IN-2026-12-17.md` 已登记 INDEX。
+- **三道门全绿收口**：ruff All checks passed；全量 **9149P/16S/0F（19:18，offscreen+干净 APPDATA）**；
+  时序族 7 文件 ×3 并行满载 **80P×3**。合并 main + 推送完成。
+
+**门禁批量制（用户 2026-12-17 指令，已回写 AGENTS.md CI 纪律）**：门禁按合并批跑，不按小功能跑。
+阶段 4 这轮全量已在跑（跑完合并阶段 4）；**其后阶段 5（UI 接入）/阶段 6（设置页）等连续开发为一批**，
+批内每功能只做聚焦红→绿 + 相关族复跑，批末跑一次总门禁再合并推送。
+
+**当前：阶段 5+6 批次（集群并行，用户 2026-12-17「大量子代理并行」指令；分支 `feat/voice-phase5-6-ui-settings`）**：
+设计以 BLUEPRINT §4.5/§5/§6/§7/§8 定稿为准。四个互斥文件集工作包并行 + 主代理集成：
+- **WP-A hwprobe**：新增 `pet/voice_chat/hwprobe.py` + `tests/test_voice_chat_hwprobe.py`（§4.5：nvidia-smi→WMI 兜底，
+  local_recommended/nvidia50 判据；纯逻辑+subprocess 边界 mock）。
+- **WP-B 配置键**：`pet/config.py` 三处登记+归一（§5.1 键表）+ `tests/test_config_schema.py` 双快照同步 +
+  `docs/SETTINGS-CHANGE-GATES.md` 12 字段准入表（先读该文档）。
+- **WP-C 设置页模块**：新增 `pet/voice_chat/settings_page.py` + 聚焦测试（§5.2：仿 voice/chime_settings.py，
+  settings_widgets 控件；**不碰 modern_settings_dialog.py**——接线归集成）。
+- **WP-D 门控/热键/菜单**：`pet/features.py`（voice_chat FeatureSpec，不动 MIGRATION_BASELINE）+ `pet/hotkeys.py` +
+  `pet/context_menus/registry.py` + `pet/menu_templates/modern-default-v1.json` + `pet/sprite_menu_facade.py` +
+  `tests/test_feature_modules_gating.py` voice_chat 三例（§7）。
+- **集成（主代理）**：`pet/app.py` AppShell 构建/同步/退出/外部配置挂钩（防死开关）+ 气泡网关（§3.7）+
+  `modern_settings_dialog.py` 接线（行数预算校准 test_architecture.py:310）+ service 气泡缝 + 端到端。
+- 并行纪律：文件集互斥（越界即停并报告）；**子代理不 git commit/切分支**（主代理集中提交）；
+  只跑聚焦测试（QT_QPA_PLATFORM=offscreen）+ 本文件 ruff；测试先行红→绿；中文注释/文档随代码。
+- 批末：一次总门禁（offscreen+干净 APPDATA+脱离会话树）→ 用户实机验收（气泡/热键/菜单/设置改配）→ PR 报告 → 合并推送。

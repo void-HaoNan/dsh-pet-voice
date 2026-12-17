@@ -126,9 +126,40 @@
   ⚠️ `_interactive_active`（带按钮审批气泡）期间无按钮 show_text 被静默丢弃——流式刷新需避开或检测。
 - 文本度量走 `speech_bubble_text.py`（normalize/paginate），别自算。不可见/抑制时按 chime `_bubble` 范式降级系统通知。
 
-### 3.8 打断 barge-in（全链路）
+### 3.8 打断 barge-in（全链路）——阶段 4 设计定稿（2026-12-17）
 - 播放中麦能量超阈（AEC 简化：能量阈+尾 guard）→ generation+1 → `ChatService.stop()` + TTS 取消 + `player.reset()` + 清气泡/合成队列 → 转 listening。
 - 真 AEC 可选二期；一期用能量阈+播放尾 guard 防回声误触（参考 Amadeus echo_guard 思路）。
+
+**阶段 4 实现方案（能量阈一期，纯逻辑可单测；参数注入，config 键属阶段 6）**：
+
+- **`barge_in.py` `BargeInDetector`（新增，纯逻辑）**：`feed(pcm16, *, playback_active) -> bool`。
+  - 播放中：RMS ≥ `base_threshold × factor`（默认 300×3.0=900，抬高防宠物自声回声）且**连续** ≥ `trigger_ms`（默认 200ms）
+    → 发一次打断并锁存；低于阈值即清零累计（~100ms 的附和「嗯嗯」不触发，难题⑥）。
+  - 播放结束 → 尾 guard `tail_guard_ms`（默认 300ms）：`guarding` 保持 True、阈值仍抬高、不发打断（防房间混响/waveOut 尾误触），期满重新武装。
+  - `guarding`＝播放中或尾 guard：service 据此**屏蔽常规端点/ASR 路径**——播放期宠物自声不得开 ASR/触发投机 LLM（现状缺口，一并堵上）。
+  - `reset()`：清锁存/guard。打断成功后调用——此时是**有意转听**，waveOut 已截断无回声尾，不需 guard。
+- **`endpoint.py` 补 `reset(speaking=False)`**：清说话/静音/已发标志；`speaking=True` 预置「正在说话中」，
+  使短插话（如单字「停」，触发后即静音）仍能走 probable/definite 端点，不被重置后的 idle 吞掉。
+- **service 播放期跟踪**：`_playing` Event——播放线程写出回合首个 PCM 时 set；句流结束且句队空且 `_llm_active=False` 时 clear
+  （LLM 仍在流式则后续句可能再来，保持 set）。`_llm_active`：`_send_llm` 置 True，rid 匹配的 finished/error 与打断置 False。
+- **`_pump` 门控**：每帧先喂 barge 检测器；发打断 → `_interrupt_playback()`；`guarding` 期间不喂端点/ASR，否则走原路径。
+- **`_interrupt_playback()` 编排（每步独立容错）**：
+  ① `generation += 1`（播放线程逐块校验立即停写，必须先于 reset 防 reset 后再写）→
+  ② `chat.stop()` 断 LLM 流（cancel.set，无 join，快）→
+  ③ `player.reset()` 截断 waveOut（**静音时刻**）→
+  ④ 清句队/buffer/pending/投机门控 →
+  ⑤ 重臂：state=listening、`det.reset(speaking=True)`、`barge.reset()`、**异步建连 ASR**（`_rearm_asr_async`）。
+- **异步重臂（实机修正，2026-12-17）**：同步建连实测 ~700ms 会吞新句字首。改后台线程建连；
+  建连期麦帧按序缓存（`_asr_pending`≤150 帧），预录环快照去掉与麦队列重叠的尾帧（qsize 去重）拼在缓存头，
+  就绪事件（inbox `asr_ready`）后按序补喂——无丢帧无重复。用户触发后即静音（端点回 idle）或服务已停 → 丢弃会话（计费门控）。
+  建连中 `_open_asr` 不得重复建连；SPEECH_START 的预录喂入在 connecting 期跳过（缓存已覆盖）。
+- **播放写入 ≤100ms 分片、逐片 gen 校验**：打断竞态窗口内最多漏一片（原 64KB 整块最坏漏 ~1s）。
+- **TTS 取消**：无独立 cancel API——播放线程 gen 校验 break，生成器 finally 关 HTTP 响应；
+  若阻塞在 `open_stream` 建连/首包，返回后被 gen 校验丢弃（最坏 ~600ms 后台合成，不出声、不串话）。
+- **僵尸回调守卫**：`_on_delta/_on_finished/_on_error` 除 rid 外再校验 `_llm_gen == generation`
+  （stop 后队列里残留的 QueuedConnection 信号不得复活回合；现有 SPEECH_RESUME 作废路径同受益）。
+- **验证门**：单测（检测器状态机/端点 reset/打断编排/pump 门控/僵尸回调）+ 实机「插话→静音」<300ms、
+  转听新句、附和不触发、回声不自激（factor 实机调优）；验证表项 10 收口。
 
 ### 3.9 编排器 `service.py`
 - `VoiceChatService`（非 QObject，AppShell 持引用，无主 QTimer）：状态机 idle/listening/thinking/speaking；

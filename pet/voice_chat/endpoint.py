@@ -53,6 +53,14 @@ class EndpointDetector:
         self._probable_fired = False
         self._definite_fired = False
 
+    def reset(self, *, speaking: bool = False) -> None:
+        """清状态重新武装。speaking=True 预置「正在说话中」（打断后短插话
+        如单字「停」触发后即静音，仍要走 probable/definite 端点，不被 idle 吞掉）。"""
+        self._speaking = bool(speaking)
+        self._silence_ms = 0.0
+        self._probable_fired = False
+        self._definite_fired = False
+
     def feed(self, pcm16: bytes) -> list[str]:
         events: list[str] = []
         rms = frame_rms(pcm16)

@@ -43,6 +43,10 @@ class BubbleGateway:  show(text,source,priority)->bool                   # 原�
 | **WP7** | 打包+依赖守卫+体积 | BLUEPRINT 打包；requirements | build 脚本/依赖登记/slim/安装包 | 全部 | 轻量包跑通全链路 |
 | **WP8** | 贯穿 barge-in/AEC/backchannel | 方向难题⑥；VAP/WebRTC AEC | aec.py/barge_in.py/backchannel 区分 | 契约(与WP1/WP4协作) | ~200ms 让位、附和不灭打断 |
 
+> WP8 分期：**阶段 4（进行中，2026-12-17）＝能量阈一期**——barge_in.py（抬高阈值+200ms 连续+尾 guard）+
+> service 打断编排（gen++→chat.stop→player.reset→重臂 ASR），设计定稿见 BLUEPRINT §3.8；
+> aec.py（WebRTC AEC3/speexdsp 真回声消除）与 VAP backchannel 预测属二期，能量阈防不住的自激再上。
+
 ## 2. 并行批次建议
 
 - **批次A（并行，互不阻塞，先冻结§0契约）**：WP1、WP3、WP4、WP8。
